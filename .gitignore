@@ -1,0 +1,41 @@
+# --- Secrets / environment ---
+.env
+.env.*
+!.env.example
+
+# --- Runtime data (DB + rendered media) ---
+backend/data/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Node / Vite ---
+node_modules/
+frontend/dist/
+dist/
+.vite/
+
+# --- OS / editor ---
+.DS_Store
+*.log
+.idea/
+.vscode/
+
+# --- Suno source dump (large; imported into the library via scripts/import_suno.py) ---
+suno/
+
+# --- Render scratch ---
+render/
+*.wav
+!docs/**/*.wav

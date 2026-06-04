@@ -1,0 +1,197 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------------------------------------------------------------------------
+   Owl Creek Radio (KOWL 99.3) — deep ink, fog, warm dim amber + cold teal.
+   "The signal that keeps you company after the lights go out."
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-ink-900 text-fog-200 antialiased;
+    background-image:
+      /* drifting fog gradients */
+      radial-gradient(
+        60% 50% at 20% 0%,
+        rgba(79, 184, 176, 0.06),
+        transparent 70%
+      ),
+      radial-gradient(
+        55% 45% at 85% 100%,
+        rgba(230, 162, 74, 0.05),
+        transparent 70%
+      ),
+      linear-gradient(180deg, #070a0d 0%, #0a0e12 40%, #070a0d 100%);
+    background-attachment: fixed;
+  }
+
+  /* faint scanline / signal-noise texture over everything */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image: repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.012) 0px,
+      rgba(255, 255, 255, 0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    mix-blend-mode: screen;
+    opacity: 0.6;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-sans tracking-wide text-fog-200;
+  }
+
+  ::selection {
+    background: rgba(230, 162, 74, 0.35);
+    color: #fff;
+  }
+
+  /* tasteful, dim scrollbars */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0a0e12;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #1c252e;
+    border-radius: 6px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #27333d;
+  }
+}
+
+@layer components {
+  /* a soft, lamplit card — like a window lit in the dark */
+  .panel {
+    @apply rounded-xl border border-ink-500/70 bg-ink-800/70 backdrop-blur-sm;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.02),
+      0 8px 30px -12px rgba(0, 0, 0, 0.8);
+  }
+
+  .panel-pad {
+    @apply panel p-5;
+  }
+
+  .label {
+    @apply mb-1 block text-xs font-medium uppercase tracking-widest text-fog-400;
+  }
+
+  .input,
+  .textarea,
+  .select {
+    @apply w-full rounded-lg border border-ink-500 bg-ink-900/80 px-3 py-2
+      text-sm text-fog-200 placeholder-fog-400/50 outline-none
+      transition focus:border-teal-dim focus:ring-1 focus:ring-teal-dim/60;
+  }
+
+  .textarea {
+    @apply min-h-[80px] resize-y leading-relaxed;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border
+      border-ink-500 bg-ink-700 px-4 py-2 text-sm font-medium text-fog-200
+      transition hover:bg-ink-600 active:scale-[0.98]
+      disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .btn-primary {
+    @apply btn border-amber-deep bg-amber-deep/30 text-amber-glow
+      hover:bg-amber-deep/50;
+    box-shadow: 0 0 18px -8px rgba(230, 162, 74, 0.5);
+  }
+
+  .btn-teal {
+    @apply btn border-teal-deep bg-teal-deep/30 text-teal-glow
+      hover:bg-teal-deep/50;
+    box-shadow: 0 0 18px -8px rgba(79, 184, 176, 0.5);
+  }
+
+  .btn-danger {
+    @apply btn border-signal-red/50 text-signal-red hover:bg-signal-red/15;
+  }
+
+  .btn-ghost {
+    @apply btn border-transparent bg-transparent text-fog-400 hover:bg-ink-700;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-ink-500
+      bg-ink-700/60 px-2.5 py-0.5 text-[11px] uppercase tracking-wider
+      text-fog-400;
+  }
+
+  .tag-on {
+    @apply border-amber-deep/70 bg-amber-deep/20 text-amber-glow;
+  }
+
+  /* drifting now-playing ticker — two copies translate -50% for a seamless loop */
+  .ticker-track {
+    display: inline-flex;
+    min-width: 200%;
+    animation: kowl-ticker 40s linear infinite;
+    will-change: transform;
+  }
+  .ticker-track:hover {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes kowl-ticker {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* a slow "breathing" pulse for the buffer meter — scale + glow */
+@keyframes kowl-breathe {
+  0%,
+  100% {
+    opacity: 0.85;
+    box-shadow: 0 0 0 0 rgba(79, 184, 176, 0);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 16px -2px rgba(79, 184, 176, 0.35);
+  }
+}
+.animate-breathe {
+  animation: kowl-breathe 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track,
+  .animate-breathe {
+    animation: none;
+  }
+}

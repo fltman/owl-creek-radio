@@ -1,0 +1,107 @@
+"""Idempotent database + media-directory initialization.
+
+The DDL in ``schema.sql`` uses plain ``CREATE TABLE`` (not ``IF NOT EXISTS``)
+and seeds the three singletons, so applying it twice would error. We guard the
+whole apply on the presence of a sentinel table (``station_context``): if it
+already exists we assume the schema is in place and do nothing.
+
+``ensure_dirs()`` creates the media subtrees the renderer writes into.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from .config import BACKEND_DIR, settings
+from .db import connect
+
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+# Tables/indexes added AFTER the original sentinel-guarded schema shipped. The
+# sentinel guard (``station_context`` exists → skip apply) means existing DBs
+# never re-run schema.sql, so any later additions must be ensured idempotently
+# with CREATE … IF NOT EXISTS on every startup. Keep this in lockstep with the
+# corresponding DDL in schema.sql (the source of truth for fresh DBs).
+EVERGREENS_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS evergreens (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        topic           TEXT,
+        title           TEXT,
+        script          TEXT,
+        voice_id        TEXT,
+        audio_path      TEXT,
+        duration_sec    INTEGER,
+        status          TEXT    NOT NULL DEFAULT 'ready' CHECK (status IN
+                          ('generating','ready','failed')),
+        play_count      INTEGER NOT NULL DEFAULT 0,
+        last_played_at  TEXT,
+        created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_evergreens_rotation "
+    "ON evergreens(status, last_played_at);",
+)
+
+
+def schema_applied(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='station_context'"
+    ).fetchone()
+    return row is not None
+
+
+def ensure_dirs() -> None:
+    """Create data/ and data/media/{slots,music,fallback,evergreens}/ if missing."""
+    media = settings.media_dir
+    for sub in ("slots", "music", "fallback", "evergreens"):
+        (media / sub).mkdir(parents=True, exist_ok=True)
+    # DB parent dir (data/)
+    settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def ensure_migrations(conn: sqlite3.Connection) -> None:
+    """Idempotently apply post-sentinel schema additions on every startup.
+
+    The whole ``schema.sql`` is guarded by the ``station_context`` sentinel, so
+    tables added later (the phase-2.5 ``evergreens`` pool) would never reach an
+    existing DB. Each statement here is ``IF NOT EXISTS`` and safe to run on both
+    fresh and already-migrated databases.
+    """
+    for stmt in EVERGREENS_DDL:
+        conn.execute(stmt)
+
+
+def apply_schema(conn: sqlite3.Connection) -> bool:
+    """Apply schema.sql once. Returns True if it was applied, False if skipped."""
+    if schema_applied(conn):
+        return False
+    sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    conn.executescript(sql)
+    return True
+
+
+def init_db(db_path: Path | str | None = None) -> bool:
+    """Ensure dirs + schema + post-sentinel migrations. Returns True if the base
+    schema was freshly applied.
+
+    Safe to call repeatedly (on every app startup). ``ensure_migrations`` runs
+    unconditionally so additions made after the sentinel-guarded base schema
+    (e.g. the ``evergreens`` pool) reach already-initialized databases too.
+    """
+    ensure_dirs()
+    conn = connect(db_path)
+    try:
+        applied = apply_schema(conn)
+        ensure_migrations(conn)
+        return applied
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    applied = init_db()
+    print(f"init_db: schema {'applied' if applied else 'already present'} at {settings.db_path}")
+    print(f"media dir: {settings.media_dir}")
+    print(f"backend dir: {BACKEND_DIR}")

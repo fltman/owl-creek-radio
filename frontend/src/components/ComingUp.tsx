@@ -1,0 +1,87 @@
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
+import type { ComingUpItem } from "../api/types";
+
+// The "coming up next" rail (player side): the next few not-yet-aired slots by
+// seq, with their render status. Polls /player/coming-up.
+
+const STATUS_STYLE: Record<string, string> = {
+  ready: "border-teal-deep/70 bg-teal-deep/20 text-teal-glow",
+  rendering: "border-amber-deep/70 bg-amber-deep/20 text-amber-glow",
+  planned: "border-ink-500 bg-ink-700/50 text-fog-400",
+  failed: "border-signal-red/60 bg-signal-red/10 text-signal-red",
+  aired: "border-ink-500 bg-ink-700/30 text-fog-400",
+};
+
+interface Props {
+  limit?: number;
+  // bump this to force a refresh after an action elsewhere (e.g. render-now)
+  refreshKey?: number;
+}
+
+export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
+  const [items, setItems] = useState<ComingUpItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const data = await api.comingUp(limit);
+        if (alive) {
+          setItems(data);
+          setError(null);
+        }
+      } catch (e) {
+        if (alive)
+          setError(e instanceof Error ? e.message : "coming-up unavailable");
+      }
+    };
+    void load();
+    const t = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [limit, refreshKey]);
+
+  return (
+    <div className="panel-pad">
+      <h3 className="label">Coming up</h3>
+      {error && items.length === 0 && (
+        <p className="text-xs text-fog-400">{error}</p>
+      )}
+      {items.length === 0 && !error && (
+        <p className="text-xs text-fog-400">
+          The clock wheel is quiet. Plan ahead in Admin.
+        </p>
+      )}
+      <ol className="space-y-2">
+        {items.map((it) => (
+          <li
+            key={it.slot_id}
+            className="flex items-center justify-between gap-3 rounded-lg border border-ink-500/50 bg-ink-900/50 px-3 py-2"
+          >
+            <div className="min-w-0">
+              <div className="truncate text-sm text-fog-200">
+                {it.show_name ?? it.show_type ?? "Untitled slot"}
+              </div>
+              {it.intent && (
+                <div className="truncate text-[11px] italic text-fog-400">
+                  {it.intent}
+                </div>
+              )}
+            </div>
+            <span
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${
+                STATUS_STYLE[it.status] ?? STATUS_STYLE.planned
+              }`}
+            >
+              {it.status}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
