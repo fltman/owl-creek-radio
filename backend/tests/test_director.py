@@ -117,6 +117,24 @@ def test_long_horizon_has_wheel_rhythm_and_ratio(conn, full_shows, monkeypatch):
     assert 2.0 <= music / max(1, talk) <= 5.0, (music, talk)
 
 
+def test_no_two_spoken_segments_back_to_back(conn, full_shows, monkeypatch):
+    """A song or ident must bridge every pair of spoken segments — no spoken
+    slot (news/weather/commercial/talk) may immediately follow another."""
+    from app.config import settings
+    from app.services import director
+
+    monkeypatch.setattr(settings, "SCHEDULE_PLAN_AHEAD", 48)
+    director.plan(conn)
+    roles = _roles_in_order(conn)
+    spoken = set(director.SPOKEN_ROLES)
+    adjacent = [
+        (i, roles[i], roles[i + 1])
+        for i in range(len(roles) - 1)
+        if roles[i] in spoken and roles[i + 1] in spoken
+    ]
+    assert not adjacent, adjacent
+
+
 def test_min_slots_between_ads(conn, full_shows, monkeypatch):
     from app.config import settings
     from app.services import director

@@ -102,6 +102,11 @@ MAX_CONSECUTIVE_TALK = 1
 MIN_MUSIC_BETWEEN_TALK = 2
 MIN_SLOTS_BETWEEN_ADS = 6
 NEWS_WEATHER_NOT_ADJACENT = True
+# Spoken segments must never butt up against one another — there is always a song
+# (or at least an ident/jingle) between them, or the hand-off feels abrupt. MUSIC
+# (a song) and STATION_ID (a jingle/ident) are the bridges; these four are the
+# spoken roles that may not be adjacent to each other.
+SPOKEN_ROLES = ("NEWS", "WEATHER", "COMMERCIAL", "TALK")
 
 # docs/03 §4 — injection knobs.
 TIP_SOFT_CAP = 3          # > this many tips on one talk slot ⇒ try to wake an extra talk break
@@ -337,6 +342,9 @@ def spacing_ok(role: str, ctx: Context) -> bool:
     always terminate at a real slot.
     """
     recent = ctx.recent_roles
+    # No two spoken segments back-to-back: a song or ident must bridge them.
+    if role in SPOKEN_ROLES and ctx.last_role in SPOKEN_ROLES:
+        return False
     if role == "TALK":
         # never two talk back-to-back (MAX_CONSECUTIVE_TALK = 1) …
         if ctx.last_role == "TALK":
