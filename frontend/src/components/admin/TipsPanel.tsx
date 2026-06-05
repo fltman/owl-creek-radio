@@ -134,6 +134,12 @@ export function TipsPanel() {
                   >
                     {t.status}
                   </span>
+                  {/* Where the Director injected this tip (docs/03 §4). */}
+                  {t.used_in_slot_id != null && (
+                    <span className="chip border-teal-deep/50 text-teal-glow">
+                      → slot #{t.used_in_slot_seq ?? t.used_in_slot_id}
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm text-fog-300">{t.text}</p>
               </div>

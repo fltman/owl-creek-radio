@@ -175,6 +175,7 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
         # --- Stage 1: script ---
         tips = _select_tips(conn, show, slot_id)
         memory_digest = memory.build_digest(conn)
+        intent = _load_json(slot.get("intent")) or {}
         script = asyncio.run(
             llm.write_script(
                 station_ctx,
@@ -182,6 +183,7 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
                 tips,
                 memory_digest,
                 model=station_ctx.get("writer_model"),
+                intent=intent,
             )
         )
         (work_dir / "script.json").write_text(
@@ -206,7 +208,7 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
         ffmpeg_mix.concat_voiceover(wavs, voiceover)
 
         # --- Stage 3: music bed (LIBRARY ONLY — no paid Music call in phase 1) ---
-        bed_path = _maybe_library_bed(conn, show, script)
+        bed_path = _maybe_library_bed(conn, show, script, intent)
 
         # --- Stage 4: mix ---
         composition: dict[str, Any] = {
@@ -311,16 +313,41 @@ def _render_dry_run_sync(
         raise
 
 
-def _maybe_library_bed(
-    conn: sqlite3.Connection, show: dict[str, Any], script: dict[str, Any]
-) -> Optional[Path]:
-    """Return an existing library bed file for the slot's mood, or None.
+def _track_path(conn: sqlite3.Connection, track_id: Optional[int]) -> Optional[Path]:
+    """Resolve a ready music_track id to an on-disk file, or None."""
+    if not track_id:
+        return None
+    row = conn.execute(
+        "SELECT path, status FROM music_tracks WHERE id=?", (track_id,)
+    ).fetchone()
+    if not row or row["status"] != "ready" or not row["path"]:
+        return None
+    p = settings.media_dir / row["path"]
+    return p if p.exists() else None
 
-    Talk-type shows (SPOKEN_TYPES) stay voice-only by default in phase 1 — we
-    only attach a bed if the show is a music_block OR the script explicitly asks
-    for a bed AND a matching ready library track already exists on disk. We
-    never trigger an EL Music generation here.
+
+def _maybe_library_bed(
+    conn: sqlite3.Connection,
+    show: dict[str, Any],
+    script: dict[str, Any],
+    intent: Optional[dict[str, Any]] = None,
+) -> Optional[Path]:
+    """Return the music file for this slot's bed, or None.
+
+    Precedence:
+      1. an explicitly assigned ``intent.track_id`` (a Director-injected song
+         request that library-matched — honor the listener's dedication);
+      2. else the show/script mood bed (talk-type shows stay voice-only unless
+         the script explicitly asks for a bed and a matching ready library track
+         exists on disk).
+
+    We never trigger an EL Music generation here (phase 1 contract).
     """
+    # 1. honor an injected, already-matched track (the dedication).
+    assigned = _track_path(conn, (intent or {}).get("track_id"))
+    if assigned is not None:
+        return assigned
+
     music_plan = script.get("music") if isinstance(script, dict) else None
     wants_bed = isinstance(music_plan, dict) and music_plan.get("bed")
     show_type = show.get("type")

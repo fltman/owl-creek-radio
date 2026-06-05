@@ -4,6 +4,7 @@
 // proxies /api and /media to the backend too, so a blank VITE_API_BASE works as
 // same-origin. We normalize a trailing slash away.
 import type {
+  ClockWheelResponse,
   ComingUpItem,
   DirectorPlanRequest,
   DirectorPlanResult,
@@ -167,7 +168,10 @@ export const api = {
       method: "POST",
       body: req,
     }),
-  clockWheel: () => request<Slot[]>("/api/director/clock-wheel"),
+  // Returns { wheel, tail } — the wheel template plus the ordered tail of
+  // upcoming slots (see ClockWheelResponse).
+  clockWheel: () =>
+    request<ClockWheelResponse>("/api/director/clock-wheel"),
 
   // -- Slots ----------------------------------------------------------------
   listSlots: (q?: {

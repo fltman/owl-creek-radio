@@ -103,30 +103,83 @@ def build_digest(conn: sqlite3.Connection) -> str:
     return "\n".join(lines).strip()
 
 
+def _load_json(value: Any) -> Any:
+    if value is None or isinstance(value, (dict, list)):
+        return value
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
 def post_air_hook(
     conn: sqlite3.Connection,
     slot: dict[str, Any],
 ) -> None:
     """Update memory after a segment airs (docs/03 §7 write path).
 
-    Records an ``aired`` event, rolls the recent-threads window, and marks any
-    tips/song-requests bound to the slot as consumed.
+    Records an ``aired`` event, rolls the recent-threads window, marks any
+    tips/song-requests bound to the slot as consumed, and — the continuity
+    guarantee — settles the debts the Director surfaced into this slot's intent:
+
+      * callers whose shoutout this slot aired get ``shoutout_owed`` cleared and
+        their ``last_heard_slot`` advanced (a promised shoutout can't evaporate);
+      * a recurring bit used in this slot resets its ``last_used_slot`` so the
+        bit lands again at a felt rhythm;
+      * any callers named in the rendered ``render_summary``/script update their
+        ``last_heard_slot`` too.
+
+    Only happens AFTER air (never at plan time) so fallback-bridged or re-planned
+    content never pollutes memory.
     """
     slot_id = slot["id"]
-    script = slot.get("script")
-    if isinstance(script, str):
-        try:
-            script = json.loads(script)
-        except json.JSONDecodeError:
-            script = None
+    script = _load_json(slot.get("script"))
+    intent = _load_json(slot.get("intent")) or {}
     title = ""
+    summary_extra = ""
+    callers_in_script: list[str] = []
     if isinstance(script, dict):
         title = script.get("segment_title") or ""
+        summary_extra = script.get("summary") or ""
+        rs = script.get("render_summary")
+        if isinstance(rs, dict):
+            summary_extra = rs.get("summary") or summary_extra
+            c = rs.get("callers")
+            if isinstance(c, list):
+                callers_in_script = [str(x) for x in c if x]
 
-    summary = title or f"slot {slot_id} aired"
+    summary = title or summary_extra or f"slot {slot_id} aired"
     append_event(conn, "aired", summary=summary, slot_id=slot_id)
 
     state = read_state(conn)
+    slot_index = slot.get("seq")
+
+    # --- settle owed shoutouts surfaced into this slot's intent (docs/03 §7) ---
+    callers = state.setdefault("callers", {})
+    owed = intent.get("callbacks") if isinstance(intent, dict) else None
+    aired_callers = set(callers_in_script)
+    if isinstance(owed, list):
+        aired_callers.update(str(x) for x in owed if x)
+    for name in aired_callers:
+        c = callers.get(name)
+        if not isinstance(c, dict):
+            c = {} if c in (None, True) else (c if isinstance(c, dict) else {})
+            callers[name] = c
+        c["shoutout_owed"] = False
+        c["last_heard_slot"] = slot_index
+
+    # --- reset a recurring bit used in this slot ---
+    bit = intent.get("recurring_bit") if isinstance(intent, dict) else None
+    if isinstance(bit, dict) and bit.get("id") is not None:
+        bits = state.get("running_bits") or []
+        for b in bits:
+            if isinstance(b, dict) and b.get("id") == bit["id"]:
+                b["last_used_slot"] = slot_index
+                break
+
+    # --- roll the recent-threads window ---
     threads = state.setdefault("recent_threads", [])
     threads.append({"summary": summary, "slot_id": slot_id, "seq": slot.get("seq")})
     if len(threads) > MAX_THREAD_WINDOW:

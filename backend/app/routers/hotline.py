@@ -26,7 +26,7 @@ from ..models import (
     Tip,
     TipCreate,
 )
-from ..services import elevenlabs_convai
+from ..services import director, elevenlabs_convai
 
 router = APIRouter()
 
@@ -51,6 +51,8 @@ def client_tool(
             "VALUES (?,?,?,?)",
             (p.get("tip_topic") or p.get("topic"), text, p.get("caller_name"), conv),
         )
+        # docs/03 §4 — inject into the nearest PLANNED talk slot immediately.
+        director.inject_tip(conn, int(cur.lastrowid))
         return HotlineClientToolResponse(
             ok=True,
             tip_id=int(cur.lastrowid),
@@ -71,6 +73,8 @@ def client_tool(
             conv,
         ),
     )
+    # docs/03 §4 — library-match + assign/reserve a PLANNED music slot.
+    director.inject_song_request(conn, int(cur.lastrowid))
     return HotlineClientToolResponse(
         ok=True,
         song_request_id=int(cur.lastrowid),
@@ -119,7 +123,7 @@ async def webhook(request: Request, conn: sqlite3.Connection = Depends(get_db)) 
                 ),
             )
         else:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO tips (topic, text, caller_name, conversation_id) "
                 "VALUES (?,?,?,?)",
                 (
@@ -129,6 +133,8 @@ async def webhook(request: Request, conn: sqlite3.Connection = Depends(get_db)) 
                     conv_id,
                 ),
             )
+            # New typed tip (no provisional row to merge) — inject it now.
+            director.inject_tip(conn, int(cur.lastrowid))
         promoted["tips"] += 1
 
     if fields.get("song_request"):
@@ -149,7 +155,7 @@ async def webhook(request: Request, conn: sqlite3.Connection = Depends(get_db)) 
                 ),
             )
         else:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO song_requests (description, artist, caller_name, "
                 "is_explicit, conversation_id) VALUES (?,?,?,?,?)",
                 (
@@ -160,6 +166,8 @@ async def webhook(request: Request, conn: sqlite3.Connection = Depends(get_db)) 
                     conv_id,
                 ),
             )
+            # New typed song request — match + assign/reserve a music slot now.
+            director.inject_song_request(conn, int(cur.lastrowid))
         promoted["song_requests"] += 1
 
     return {"ok": True, "conversation_id": conv_id, "promoted": promoted}
@@ -171,6 +179,7 @@ def manual_tip(body: TipCreate, conn: sqlite3.Connection = Depends(get_db)) -> T
         "INSERT INTO tips (topic, text, caller_name, conversation_id) VALUES (?,?,?,?)",
         (body.topic, body.text, body.caller_name, body.conversation_id),
     )
+    director.inject_tip(conn, int(cur.lastrowid))
     row = conn.execute("SELECT * FROM tips WHERE id=?", (cur.lastrowid,)).fetchone()
     return Tip(**dict(row))
 
@@ -196,6 +205,7 @@ def manual_song_request(
             body.conversation_id,
         ),
     )
+    director.inject_song_request(conn, int(cur.lastrowid))
     row = conn.execute(
         "SELECT * FROM song_requests WHERE id=?", (cur.lastrowid,)
     ).fetchone()

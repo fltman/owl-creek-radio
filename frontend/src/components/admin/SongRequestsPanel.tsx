@@ -8,6 +8,9 @@ import type { SongRequest } from "../../api/types";
 const STATUS_STYLE: Record<string, string> = {
   pending: "tag-on",
   matched: "border-teal-deep/70 bg-teal-deep/20 text-teal-glow",
+  // An ElevenLabs Music job is in flight (no library match) — distinct from the
+  // finished "generated" state so the control room can see work in progress.
+  generating: "border-amber-deep/70 bg-amber-deep/20 text-amber-glow",
   generated: "border-amber-deep/70 bg-amber-deep/20 text-amber-glow",
   aired: "",
 };
@@ -141,7 +144,7 @@ export function SongRequestsPanel() {
                   <span
                     className={`chip ${STATUS_STYLE[r.status] ?? ""}`}
                   >
-                    {r.status}
+                    {r.status === "generating" ? "generating…" : r.status}
                   </span>
                   {r.title && <span className="chip">{r.title}</span>}
                   {r.caller_name && (
@@ -150,6 +153,18 @@ export function SongRequestsPanel() {
                   {r.is_explicit && (
                     <span className="chip border-signal-red/50 text-signal-red">
                       explicit
+                    </span>
+                  )}
+                  {/* The track this request resolved to (library match or EL gen). */}
+                  {(r.music_track_title || r.music_track_id != null) && (
+                    <span className="chip border-teal-deep/50 text-teal-glow">
+                      matched: {r.music_track_title ?? `#${r.music_track_id}`}
+                    </span>
+                  )}
+                  {/* Where the Director injected this request (docs/03 §4). */}
+                  {r.used_in_slot_id != null && (
+                    <span className="chip border-teal-deep/50 text-teal-glow">
+                      → slot #{r.used_in_slot_seq ?? r.used_in_slot_id}
                     </span>
                   )}
                 </div>

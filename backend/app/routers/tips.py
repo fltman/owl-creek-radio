@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from ..db import get_db
 from ..models import Tip, TipCreate, TipUpdate
+from ..services import director
 
 router = APIRouter()
 
@@ -37,6 +38,8 @@ def create_tip(body: TipCreate, conn: sqlite3.Connection = Depends(get_db)) -> T
         "INSERT INTO tips (topic, text, caller_name, conversation_id) VALUES (?,?,?,?)",
         (body.topic, body.text, body.caller_name, body.conversation_id),
     )
+    # docs/03 §4 — inject the fresh tip into the nearest PLANNED talk slot.
+    director.inject_tip(conn, int(cur.lastrowid))
     row = conn.execute("SELECT * FROM tips WHERE id=?", (cur.lastrowid,)).fetchone()
     return _row_to_tip(row)
 

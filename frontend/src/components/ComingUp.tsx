@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { injectionBadges, intentNote } from "../api/intent";
 import type { ComingUpItem } from "../api/types";
 
 // The "coming up next" rail (player side): the next few not-yet-aired slots by
@@ -66,9 +67,21 @@ export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
               <div className="truncate text-sm text-fog-200">
                 {it.show_name ?? it.show_type ?? "Untitled slot"}
               </div>
-              {it.intent && (
+              {injectionBadges(it.intent).length > 0 && (
+                <div className="mt-0.5 flex flex-wrap gap-1">
+                  {injectionBadges(it.intent).map((b, i) => (
+                    <span
+                      key={`${b.kind}-${i}`}
+                      className="rounded border border-amber-deep/40 bg-amber-deep/10 px-1 py-0.5 text-[10px] text-amber-glow/90"
+                    >
+                      {b.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {intentNote(it.intent) && (
                 <div className="truncate text-[11px] italic text-fog-400">
-                  {it.intent}
+                  {intentNote(it.intent)}
                 </div>
               )}
             </div>

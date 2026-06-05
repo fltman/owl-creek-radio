@@ -15,7 +15,7 @@ from ..models import (
     SongRequestCreate,
     SongRequestUpdate,
 )
-from ..services import music_matcher
+from ..services import director, music_matcher
 from .music import _run_generation  # reuse the async generation worker
 
 router = APIRouter()
@@ -61,6 +61,8 @@ def create_request(
             body.conversation_id,
         ),
     )
+    # docs/03 §4 — library-match + assign/reserve a PLANNED music slot now.
+    director.inject_song_request(conn, int(cur.lastrowid))
     row = conn.execute(
         "SELECT * FROM song_requests WHERE id=?", (cur.lastrowid,)
     ).fetchone()
@@ -122,6 +124,9 @@ def fulfill(
             "UPDATE song_requests SET status='matched', music_track_id=? WHERE id=?",
             (track["id"], req_id),
         )
+        # docs/03 §4 — also land the matched track (+ dedication) in the nearest
+        # PLANNED music slot that allows song_requests, so it actually airs.
+        director.assign_matched_request_to_slot(conn, req_id, track["id"], request)
         return FulfillResponse(
             resolution="matched", music_track_id=track["id"], song_request_id=req_id
         )
@@ -138,6 +143,8 @@ def fulfill(
         "UPDATE song_requests SET status='generated', music_track_id=? WHERE id=?",
         (track_id, req_id),
     )
+    # Reserve a music slot a few ahead for the (still-generating) track.
+    director.reserve_slot_for_pending_request(conn, req_id, track_id, request)
     background.add_task(_run_generation, track_id, prompt, 30000, True)
     return FulfillResponse(
         resolution="generating", music_track_id=track_id, song_request_id=req_id

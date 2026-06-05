@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { intentNote } from "../api/intent";
 import type { NowPlaying as NowPlayingDTO } from "../api/types";
 
 // The "on air" card: what's playing now, with the show, intent, a one-line
@@ -194,9 +195,9 @@ export function NowPlaying({
                 : "Owl Creek Radio")}
         </h2>
 
-        {current.intent && (
+        {intentNote(current.intent) && (
           <p className="mb-3 text-sm italic text-amber-glow/90">
-            {current.intent}
+            {intentNote(current.intent)}
           </p>
         )}
 

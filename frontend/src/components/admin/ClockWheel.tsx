@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
+import type { InjectionBadge } from "../../api/intent";
+import { injectionBadges, intentNote, intentRole } from "../../api/intent";
 import type { Slot } from "../../api/types";
 
 // Admin view of the free-running clock wheel: the ordered tail of upcoming slots
 // (planned + rendering + ready) by seq, with controls to plan ahead (Director),
 // force-render, requeue failed slots, and delete planned/ready/failed slots.
+//
+// Phase 3: each slot also surfaces its resolved wheel ROLE and any injected
+// content the Director folded in — tips, a dedicated song request, owed-shoutout
+// memory callbacks — so the free-running Director is visible/demoable here.
 
 const STATUS_STYLE: Record<string, string> = {
   ready: "border-teal-deep/70 bg-teal-deep/20 text-teal-glow",
@@ -12,6 +18,25 @@ const STATUS_STYLE: Record<string, string> = {
   planned: "border-ink-500 bg-ink-700/50 text-fog-400",
   failed: "border-signal-red/60 bg-signal-red/10 text-signal-red",
   aired: "border-ink-500 bg-ink-700/30 text-fog-500",
+};
+
+// Subtle role chip — the felt rhythm of the wheel (docs/03 §1).
+const ROLE_STYLE: Record<string, string> = {
+  STATION_ID: "border-fog-400/40 text-fog-300",
+  MUSIC: "border-teal-deep/40 text-teal-glow/90",
+  TALK: "border-amber-deep/40 text-amber-glow/90",
+  NEWS: "border-fog-400/40 text-fog-200",
+  WEATHER: "border-fog-400/40 text-fog-200",
+  COMMERCIAL: "border-fog-400/40 text-fog-300",
+};
+
+// Per-injection-kind accent for the small "what landed here" lines.
+const INJECT_STYLE: Record<InjectionBadge["kind"], string> = {
+  tip: "border-amber-deep/50 bg-amber-deep/10 text-amber-glow",
+  song: "border-teal-deep/50 bg-teal-deep/10 text-teal-glow",
+  dedication: "border-teal-deep/40 bg-teal-deep/5 text-teal-glow/90",
+  callback: "border-fog-400/40 bg-ink-700/40 text-fog-200",
+  bit: "border-fog-400/40 bg-ink-700/40 text-fog-300",
 };
 
 interface Props {
@@ -28,7 +53,8 @@ export function ClockWheel({ onActivity, refreshKey = 0 }: Props) {
   const load = useCallback(async () => {
     try {
       const data = await api.clockWheel();
-      setSlots(data);
+      // Backend returns { wheel, tail }; the tail is the ordered upcoming slots.
+      setSlots(Array.isArray(data?.tail) ? data.tail : []);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "clock-wheel unavailable");
@@ -116,16 +142,29 @@ export function ClockWheel({ onActivity, refreshKey = 0 }: Props) {
         </p>
       ) : (
         <ol className="space-y-2">
-          {slots.map((s) => (
+          {slots.map((s) => {
+            const role = intentRole(s.intent);
+            const note = intentNote(s.intent);
+            const injected = injectionBadges(s.intent);
+            return (
             <li
               key={s.id}
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ink-500/60 bg-ink-900/50 px-4 py-2.5"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[11px] text-fog-400">
                     #{s.id} · seq {s.seq}
                   </span>
+                  {role && (
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider ${
+                        ROLE_STYLE[role] ?? "border-fog-400/40 text-fog-300"
+                      }`}
+                    >
+                      {role}
+                    </span>
+                  )}
                   <span className="text-sm text-fog-200">
                     {s.show_name ?? s.show_type ?? "—"}
                   </span>
@@ -137,9 +176,21 @@ export function ClockWheel({ onActivity, refreshKey = 0 }: Props) {
                     {s.status}
                   </span>
                 </div>
-                {s.intent && (
+                {injected.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {injected.map((b, i) => (
+                      <span
+                        key={`${b.kind}-${i}`}
+                        className={`rounded border px-1.5 py-0.5 text-[10px] ${INJECT_STYLE[b.kind]}`}
+                      >
+                        {b.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {note && (
                   <div className="mt-0.5 truncate text-[11px] italic text-fog-400">
-                    {s.intent}
+                    {note}
                   </div>
                 )}
                 {s.error && (
@@ -181,7 +232,8 @@ export function ClockWheel({ onActivity, refreshKey = 0 }: Props) {
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ol>
       )}
     </div>

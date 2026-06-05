@@ -33,7 +33,27 @@ export type MusicStatus = "generating" | "ready" | "failed";
 
 export type TipStatus = "pending" | "used";
 
-export type SongRequestStatus = "pending" | "matched" | "generated" | "aired";
+// The DB CHECK constraint allows pending|matched|generated|aired. Phase 3 also
+// surfaces a transient "generating" state (an ElevenLabs Music job is in flight
+// for a request with no library match). Keep both spellings so the UI is
+// forward/back-compatible with whatever the backend emits.
+export type SongRequestStatus =
+  | "pending"
+  | "matched"
+  | "generating"
+  | "generated"
+  | "aired";
+
+// Wheel roles the Director resolves a slot to (docs/03 §1). Surfaced inside the
+// structured intent so the admin wheel can show the felt rhythm.
+export type WheelRole =
+  | "STATION_ID"
+  | "MUSIC"
+  | "TALK"
+  | "NEWS"
+  | "WEATHER"
+  | "COMMERCIAL"
+  | "FLEX";
 
 export type MemoryEventKind = "aired" | "caller" | "note" | "request";
 
@@ -85,13 +105,71 @@ export type ShowCreate = Omit<
 export type ShowUpdate = Partial<ShowCreate>;
 
 // ---------------------------------------------------------------------------
+// Slot intent (the Director's note on what a slot should do)
+// ---------------------------------------------------------------------------
+// The backend stores `intent` as a TEXT column and parses it as JSON at the API
+// boundary (routers/director.py::_slot_dict, routers/player.py). So a slot's
+// `intent` arrives either as:
+//   • a structured object (the Director's plan — phase 2/3), or
+//   • a plain string (legacy / manual inserts via Player/ShowList "render now"),
+//   • null.
+// Everything here is optional/back-compatible; surface only what's present.
+
+// A memory callback the Director scheduled into a talk slot (docs/03 §7).
+export interface IntentCallback {
+  // A caller owed a shoutout, or a remembered name to reference.
+  caller?: string | null;
+  name?: string | null;
+  topic?: string | null;
+  shoutout_owed?: boolean;
+  // A recurring bit due to land this lap.
+  bit?: string | null;
+  description?: string | null;
+  summary?: string | null;
+}
+
+export interface SlotIntent {
+  // Wheel bookkeeping (phase 2).
+  wheel_role?: WheelRole | string;
+  wheel_position?: WheelRole | string;
+  show_type?: ShowType | string;
+  slot_index?: number;
+
+  // Injection (docs/03 §4): hotline tips folded into a talk slot's script.
+  tip_ids?: number[];
+
+  // A song request bound to a music slot: a matched/queued track + the dedication.
+  track_id?: number | null;
+  music_track_id?: number | null;
+  track_title?: string | null;
+  song_request_id?: number | null;
+  shoutout?: string | null;
+  // A track still being generated (no library match) reserved out ahead.
+  pending_track_job?: number | null;
+
+  // Memory continuity (docs/03 §7): owed shoutouts, recurring bits, threads.
+  callbacks?: IntentCallback[];
+  recurring_bit?: IntentCallback | string | null;
+  recent_threads?: Array<{ summary?: string; slot_index?: number } | string>;
+
+  // Free-form note the Director may attach.
+  note?: string | null;
+
+  // Tolerate any future keys without breaking the type.
+  [key: string]: unknown;
+}
+
+// What an `intent` field can actually be on the wire.
+export type Intent = string | SlotIntent | null;
+
+// ---------------------------------------------------------------------------
 // Schedule slots
 // ---------------------------------------------------------------------------
 export interface Slot {
   id: number;
   seq: number;
   show_id: number | null;
-  intent: string | null;
+  intent: Intent;
   status: SlotStatus;
   script: string | null;
   audio_path: string | null;
@@ -127,6 +205,14 @@ export interface DirectorPlanResult {
   appended: number;
   planned_total: number;
   slots: Slot[];
+}
+
+// GET /api/director/clock-wheel returns the wheel template plus the ordered tail
+// of upcoming slots (planned+rendering+ready). Each tail slot is a Slot with a
+// joined show_name/show_type and a (possibly structured) intent.
+export interface ClockWheelResponse {
+  wheel: string[];
+  tail: Slot[];
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +262,7 @@ export interface NowPlaying {
   show_id: number | null;
   show_name: string | null;
   show_type: ShowType | null;
-  intent: string | null;
+  intent: Intent;
   script: string | null;
   audio_path: string | null;
   duration_sec: number | null;
@@ -203,7 +289,7 @@ export interface ComingUpItem {
   show_id: number | null;
   show_name: string | null;
   show_type: ShowType | null;
-  intent: string | null;
+  intent: Intent;
   status: SlotStatus;
   duration_sec: number | null;
 }
@@ -240,7 +326,10 @@ export interface Tip {
   caller_name: string | null;
   conversation_id: string | null;
   status: TipStatus;
+  // The slot this tip was injected into (docs/03 §4). The backend may also
+  // surface the slot's seq for a friendlier "→ slot #<seq>" label.
   used_in_slot_id: number | null;
+  used_in_slot_seq?: number | null;
   created_at: string;
 }
 
@@ -263,8 +352,13 @@ export interface SongRequest {
   is_explicit: boolean;
   conversation_id: string | null;
   status: SongRequestStatus;
+  // The library/EL track this request resolved to, plus (when the backend joins
+  // it) the track's title for a readable "matched: <title>" label.
   music_track_id: number | null;
+  music_track_title?: string | null;
+  // The slot this request was injected into (docs/03 §4), and optionally its seq.
   used_in_slot_id: number | null;
+  used_in_slot_seq?: number | null;
   created_at: string;
 }
 

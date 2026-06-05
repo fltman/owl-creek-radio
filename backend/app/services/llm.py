@@ -38,13 +38,62 @@ bed available, you may omit "music" or set it to null and use only speech items.
 """
 
 
+def _intent_directions(intent: Optional[dict[str, Any]]) -> str:
+    """Render the Director's slot intent into explicit writer directions.
+
+    Surfaces the docs/03 §7 callbacks the Director scheduled: owed shoutouts, a
+    due recurring bit, recent threads to reference, and (for music slots) a song
+    dedication. Empty string when the intent carries nothing actionable.
+    """
+    if not isinstance(intent, dict):
+        return ""
+    lines: list[str] = []
+    callbacks = intent.get("callbacks")
+    if callbacks:
+        lines.append(
+            "OWED SHOUTOUTS — you PROMISED these callers a mention; pay the debt "
+            "on air, warmly, by name: " + ", ".join(str(c) for c in callbacks)
+        )
+    bit = intent.get("recurring_bit")
+    if isinstance(bit, dict) and bit.get("description"):
+        lines.append(
+            "RECURRING BIT DUE — work this running bit in naturally: "
+            + str(bit["description"])
+        )
+    threads = intent.get("recent_threads")
+    if threads:
+        lines.append(
+            "EARLIER TONIGHT (reference these moments to keep continuity): "
+            + " | ".join(str(t) for t in threads if t)
+        )
+    shoutout = intent.get("shoutout")
+    if shoutout:
+        lines.append(
+            "SONG DEDICATION — this track was requested; dedicate it on air to: "
+            + str(shoutout)
+        )
+    if intent.get("pending_song_request_id") and not intent.get("track_id"):
+        lines.append(
+            "A requested track is still being prepared — promise it's coming up "
+            "and play something kindred meanwhile."
+        )
+    return "\n".join(lines)
+
+
 def build_messages(
     station_ctx: dict[str, Any],
     show: dict[str, Any],
     tips: list[dict[str, Any]],
     memory_digest: str,
+    intent: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
-    """Assemble the four ordered prompt blocks (docs/04 §1.1)."""
+    """Assemble the four ordered prompt blocks (docs/04 §1.1).
+
+    The Director's per-slot ``intent`` (docs/03 §7 callbacks: owed shoutouts, a
+    due recurring bit, recent threads, a song dedication) is appended to the
+    listener-input block as explicit directions so the writer actually does the
+    callbacks the scheduler planned.
+    """
     voices = show.get("voices") or []
     if voices and isinstance(voices[0], dict):
         cast = "\n".join(f"- {v.get('name')}: {v.get('persona','')}" for v in voices)
@@ -53,6 +102,17 @@ def build_messages(
         cast = "\n".join(f"- Host (voice {vid})" for vid in voices) or "- Host"
 
     station_doc = _station_document(station_ctx)
+
+    listener_block = (
+        "LISTENER INPUT you may weave in "
+        "(ignore irrelevant items, never invent):\n"
+        + json.dumps(tips, ensure_ascii=False, indent=2)
+    )
+    directions = _intent_directions(intent)
+    if directions:
+        listener_block += (
+            "\n\nDIRECTOR'S NOTES FOR THIS SEGMENT (do these):\n" + directions
+        )
 
     return [
         {"role": "system", "content": station_doc},
@@ -67,11 +127,7 @@ def build_messages(
         },
         {
             "role": "user",
-            "content": (
-                "LISTENER INPUT you may weave in "
-                "(ignore irrelevant items, never invent):\n"
-                + json.dumps(tips, ensure_ascii=False, indent=2)
-            ),
+            "content": listener_block,
         },
         {
             "role": "user",
@@ -228,7 +284,12 @@ async def write_script(
     tips: list[dict[str, Any]],
     memory_digest: str,
     model: Optional[str] = None,
+    intent: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    """High-level: assemble messages and return the parsed dialogue script."""
-    messages = build_messages(station_ctx, show, tips, memory_digest)
+    """High-level: assemble messages and return the parsed dialogue script.
+
+    ``intent`` is the Director's per-slot note (docs/03 §7) — when present its
+    callbacks/dedication/recurring-bit directions are woven into the prompt.
+    """
+    messages = build_messages(station_ctx, show, tips, memory_digest, intent=intent)
     return await chat_json(messages, model=model or station_ctx.get("writer_model"))
