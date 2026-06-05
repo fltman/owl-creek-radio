@@ -67,6 +67,7 @@ This high-level plan is fleshed out into build-ready specs in [`docs/`](./docs/)
 4. [Renderer](./docs/04-renderer.md) — segment render pipeline + **verified** ffmpeg ducking/loudnorm/fallback commands.
 5. [Capabilities Research](./docs/05-capabilities-research.md) — verified ElevenLabs Music + ElevenAgents + OpenRouter findings, with sources.
 6. [Suno Production Sheet](./docs/06-suno-prompts.md) — copy-paste Title/Lyrics/Music-Style prompts for jingles, the Roadhouse Hour songs, and instrumental show beds.
+7. [Hotline Setup](./docs/07-hotline-setup.md) — ElevenAgents agent config (system prompt, data-collection items, client tools, webhook) + the exact `.env` vars to go live.
 
 ---
 
@@ -196,21 +197,29 @@ station_memory    (running state doc / append-only event log)
 
 ---
 
-## 7. Build phases (MVP-first)
+## 7. Build phases (MVP-first) — ✅ ALL COMPLETE
 
-1. **Skeleton + one show end-to-end.** FastAPI + React + SQLite. Edit station
-   context, define one `talk` show, render one segment: LLM script → ElevenLabs
-   TTS → playable file. *Proves the core loop.*
-2. **Playout queue + player.** Buffer-ahead rendering; browser drains queue;
-   fallback bed so it never gaps. *Now it feels live.*
-3. **Multiple show types + Program Director** building the clock wheel.
-4. **Music: library + on-demand.** ElevenLabs Music for fresh tracks; batch Suno
-   pipeline for the library; jingles/station IDs; ffmpeg mixing with ducking.
-5. **Hotline.** In-browser ElevenLabs agent → structured tips/requests → DB →
-   read by Renderer.
-6. **Station memory / continuity** so hosts remember callers and running threads.
+1. ✅ **Skeleton + one show end-to-end.** FastAPI + React + SQLite; one segment
+   rendered LLM script → ElevenLabs TTS → playable file. *Core loop proven.*
+2. ✅ **Playout queue + player.** Buffer-ahead worker; browser drains the queue;
+   `RENDER_DRY_RUN` mode; never-gap fallback bed. *Feels live.*
+   - 2.5 ✅ **Evergreen filler** — rotating in-world community bulletins fill gaps
+     before the ambient bed (3-rung ladder).
+3. ✅ **Free-running Program Director** — clock wheel + cadence kinds + spacing +
+   degrade chains; tip/song-request injection; `station_memory` callbacks.
+4. ✅ **Music: library + on-demand.** 40 Suno tracks imported; music_block plays
+   real songs (DJ dedication + track, loudnorm); sung idents; least-recently-played
+   rotation; guarded on-demand ElevenLabs Music v2; bed ducking under spoken shows.
+5. ✅ **Hotline.** In-browser ElevenLabs agent → client-tool + signed webhook
+   reconciliation + pull-fallback → injected by the Director. See
+   [`docs/07-hotline-setup.md`](./docs/07-hotline-setup.md).
+6. ✅ **Station memory / continuity** — post-air recaps, remembered callers, seeded
+   Glassfall running bits on cadence, continuity digest fed to the writer.
 
-Each phase is independently runnable and demoable.
+**Status:** all phases built, committed, and green — **92 backend tests pass**,
+frontend builds clean. Remaining one-time/owner steps: create the ElevenAgents
+hotline agent (then set `ELEVENLABS_AGENT_ID`/`VITE_ELEVENLABS_AGENT_ID`) and,
+optionally, `python scripts/make_evergreens.py` to render the real bulletins.
 
 ---
 
