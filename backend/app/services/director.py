@@ -769,9 +769,24 @@ def inject_tip(conn: sqlite3.Connection, tip_id: int) -> Optional[int]:
 
     Returns the slot id the tip landed in, or None if no eligible slot exists yet.
     """
-    row = conn.execute("SELECT id FROM tips WHERE id=?", (tip_id,)).fetchone()
+    row = conn.execute(
+        "SELECT id, topic, caller_name FROM tips WHERE id=?", (tip_id,)
+    ).fetchone()
     if not row:
         return None
+
+    # Remember the caller on intake (docs/03 §7) so a returning caller is
+    # recognised and an owed-shoutout topic is tracked. A 'shoutout' tip (topic)
+    # sets the debt the Director surfaces into a future talk slot via build_intent.
+    if row["caller_name"]:
+        topic = row["topic"]
+        is_shoutout = isinstance(topic, str) and topic.strip().lower() == "shoutout"
+        memory.upsert_caller(
+            conn,
+            row["caller_name"],
+            topic=topic,
+            shoutout_owed=True if is_shoutout else None,
+        )
 
     target = _first_planned_slot_for_role(conn, "TALK", require_data_source="hotline_tips")
     if not target:
@@ -818,6 +833,13 @@ def inject_song_request(conn: sqlite3.Connection, req_id: int) -> Optional[dict[
         return None
     request = dict(row)
     caller = request.get("dedication") or request.get("caller_name")
+
+    # Remember the caller on intake (docs/03 §7): a song request names a caller we
+    # should recognise next time and want to thank by name when the track airs.
+    if request.get("caller_name"):
+        memory.upsert_caller(
+            conn, request.get("caller_name"), topic=request.get("description")
+        )
 
     track = music_matcher.match_for_request(conn, request)
     if track:

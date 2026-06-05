@@ -39,6 +39,7 @@ from ..models import (
     TipCreate,
 )
 from ..services import director, elevenlabs_convai
+from ..services import memory as mem
 
 router = APIRouter()
 
@@ -76,6 +77,14 @@ def client_tool(
             "VALUES (?,?,?,?,1)",
             (topic, text, p.get("caller_name"), conv),
         )
+        # A shoutout names a caller we now OWE a mention — set the debt explicitly
+        # (docs/03 §7) so build_intent schedules it into a future talk slot even
+        # when the caller gave an explicit topic (so topic-sniffing isn't enough).
+        if is_shoutout and p.get("caller_name"):
+            mem.upsert_caller(
+                conn, p.get("caller_name"), topic=topic, shoutout_owed=True,
+                bump_mention=False,
+            )
         # docs/03 §4 — inject into the nearest PLANNED talk slot immediately.
         director.inject_tip(conn, int(cur.lastrowid))
         confirmation = (

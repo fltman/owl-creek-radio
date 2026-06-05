@@ -477,9 +477,70 @@ export interface MusicQuery {
 // ---------------------------------------------------------------------------
 // Memory
 // ---------------------------------------------------------------------------
+// The `state` blob is free-form JSON the backend shallow-merges (services/
+// memory.py), so the structured shapes below are all best-effort: every field
+// is optional and the readable view degrades to whatever is present. The shapes
+// mirror docs/03 §7 (the station_memory doc) and the post-air hook's writes —
+// callers carry { last_heard_slot, shoutout_owed } and may also gain a topic /
+// running joke / mention_count over a night; running bits are a slot-count
+// cadence ({ last_used_slot, recurrence_target }); recent_threads is the rolling
+// "earlier tonight" window. Anything unrecognised is tolerated and shown raw in
+// the advanced JSON affordance.
+
+// One remembered caller (docs/03 §7: callers[name] → {...}). The map key is the
+// caller's name; this is the value shape. Phase-6 may grow `mention_count`,
+// `topic` and `running_joke` as the host keeps talking to the same people.
+export interface MemoryCaller {
+  /** Slot index where the host last had this caller on air (clockless). */
+  last_heard_slot?: number | null;
+  /** The Director owes this caller a shoutout — pulled into a future talk slot. */
+  shoutout_owed?: boolean;
+  /** What this caller called about (e.g. "the brown shoe by the lake"). */
+  topic?: string | null;
+  /** A running joke the host shares with this caller. */
+  running_joke?: string | null;
+  /** How many times this caller has surfaced across the night. */
+  mention_count?: number | null;
+  /** Tolerate any future per-caller keys. */
+  [key: string]: unknown;
+}
+
+// A recurring Glassfall bit (the brown shoe, the 2:53 clocks, the sawmill
+// lullaby, the owls on the courthouse roof, the damn-fine coffee/pie). It recurs
+// as a slot-count cadence: due when `slot_index - last_used_slot >= recurrence_target`.
+export interface MemoryRunningBit {
+  id?: string | number | null;
+  description?: string | null;
+  last_used_slot?: number | null;
+  recurrence_target?: number | null;
+  [key: string]: unknown;
+}
+
+// A rolling "earlier tonight" thread the host can reference back to.
+export interface MemoryThread {
+  summary?: string | null;
+  slot_id?: number | null;
+  slot_index?: number | null;
+  seq?: number | null;
+  [key: string]: unknown;
+}
+
+// Best-effort typed view over the free-form `state` blob. All optional.
+export interface StationMemoryState {
+  callers?: Record<string, MemoryCaller | boolean | null>;
+  running_bits?: MemoryRunningBit[];
+  recent_threads?: MemoryThread[];
+  pending?: {
+    tips?: unknown[];
+    requests?: unknown[];
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
 export interface StationMemory {
   id: number;
-  state: Record<string, unknown>;
+  state: StationMemoryState;
   updated_at: string;
   events?: StationMemoryEvent[];
 }

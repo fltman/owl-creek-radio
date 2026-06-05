@@ -217,8 +217,77 @@ SHOWS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Canonical Glassfall running bits (docs/01 §recurring textures, docs/03 §7).
+# Seeded into station_memory.state.running_bits so the host has callbacks from
+# night one. recurrence_target is in SLOTS (the clockless cadence): the Director's
+# build_intent surfaces a bit once slot_index - last_used_slot >= recurrence_target,
+# and post_air_hook resets last_used_slot when it airs — so each texture recurs at
+# a felt rhythm. last_used_slot=None means "due now" (never used yet).
+# ---------------------------------------------------------------------------
+
+RUNNING_BITS = [
+    {
+        "id": "brown_shoe",
+        "description": "the single brown shoe found by the lake (it hums)",
+        "recurrence_target": 18,
+        "last_used_slot": None,
+    },
+    {
+        "id": "clocks_253",
+        "description": "every clock on Lantern Road stopping at 2:53, then starting again on its own",
+        "recurrence_target": 24,
+        "last_used_slot": None,
+    },
+    {
+        "id": "sawmill_lullaby",
+        "description": "the sawmill night-shift all hearing the same lullaby over the machine noise",
+        "recurrence_target": 30,
+        "last_used_slot": None,
+    },
+    {
+        "id": "courthouse_owls",
+        "description": "the owl count on the courthouse roof (it keeps changing)",
+        "recurrence_target": 22,
+        "last_used_slot": None,
+    },
+]
+
+
+def seed_running_bits(conn: sqlite3.Connection) -> int:
+    """Seed the canonical Glassfall running bits into station_memory (idempotent).
+
+    Merges any missing bit (by ``id``) into ``station_memory.state.running_bits``
+    WITHOUT duplicating on re-seed and WITHOUT clobbering a bit's live
+    ``last_used_slot`` (so re-running the seeder never resets the cadence of a bit
+    already in play). Returns the number of bits newly added.
+    """
+    from app.services import memory as _mem  # local import after sys.path tweak
+
+    conn.execute("INSERT OR IGNORE INTO station_memory (id) VALUES (1)")
+    state = _mem.read_state(conn)
+    bits = state.setdefault("running_bits", [])
+    if not isinstance(bits, list):
+        bits = []
+        state["running_bits"] = bits
+
+    have = {b.get("id") for b in bits if isinstance(b, dict)}
+    added = 0
+    for canon in RUNNING_BITS:
+        if canon["id"] in have:
+            continue
+        bits.append(dict(canon))
+        added += 1
+    if added:
+        _mem.write_state(conn, state)
+    return added
+
+
 def seed(conn: sqlite3.Connection) -> dict:
-    """Idempotently seed the station context + 6 shows. Returns a summary dict."""
+    """Idempotently seed the station context + 6 shows + running bits.
+
+    Returns a summary dict.
+    """
     # Station context: ensure row 1 exists, then write the identity fields.
     conn.execute("INSERT OR IGNORE INTO station_context (id) VALUES (1)")
     conn.execute(
@@ -269,12 +338,15 @@ def seed(conn: sqlite3.Connection) -> dict:
         )
         created += 1
 
+    bits_added = seed_running_bits(conn)
+
     total = conn.execute("SELECT COUNT(*) AS c FROM shows").fetchone()["c"]
     return {
         "station": STATION["name"],
         "shows_created": created,
         "shows_recast": recast,
         "shows_total": total,
+        "running_bits_added": bits_added,
     }
 
 
