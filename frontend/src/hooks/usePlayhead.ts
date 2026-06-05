@@ -83,6 +83,11 @@ export function usePlayhead(): PlayheadControls {
   const playingRef = useRef(false);
   const fallbackTimer = useRef<number | null>(null);
   const transitioning = useRef(false);
+  // User intent to play — set ONLY by play()/pause(), never by the natural-end
+  // 'pause'/'ended'/load events. advance() reads this so a slot that ends while
+  // playing flows into the next one (playingRef races with those end events and
+  // would otherwise load the next slot paused).
+  const wantsToPlay = useRef(false);
   // Warmed-but-not-yet-played next slot: { slot_id, src }.
   const prefetched = useRef<{ slotId: number; src: string } | null>(null);
 
@@ -193,7 +198,7 @@ export function usePlayhead(): PlayheadControls {
       try {
         const np = await api.next();
         if (!isLoopingBed(np)) {
-          loadSlot(np, playingRef.current);
+          loadSlot(np, wantsToPlay.current);
           clearFallbackTimer();
           return;
         }
@@ -211,7 +216,7 @@ export function usePlayhead(): PlayheadControls {
       transitioning.current = true;
       try {
         const np = await api.next(finishedSlotId);
-        loadSlot(np, playingRef.current);
+        loadSlot(np, wantsToPlay.current);
         // Only the looping ambient bed needs the poll-for-real-slot watchdog.
         // A real slot and a finite evergreen both end naturally and re-advance
         // (the evergreen with no finished id, so it airs no real slot).
@@ -356,12 +361,14 @@ export function usePlayhead(): PlayheadControls {
   const play = useCallback(() => {
     const el = audioRef.current;
     if (!el) return;
+    wantsToPlay.current = true;
     void el.play().catch((e) => {
       setError(e instanceof Error ? e.message : "Playback blocked");
     });
   }, []);
 
   const pause = useCallback(() => {
+    wantsToPlay.current = false;
     audioRef.current?.pause();
   }, []);
 
