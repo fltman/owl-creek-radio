@@ -68,9 +68,9 @@ export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
         </p>
       )}
       <ol className="space-y-2">
-        {items.map((it) => (
+        {items.map((it, i) => (
           <li
-            key={it.slot_id}
+            key={it.slot_id ?? it.seq ?? i}
             className="flex items-center justify-between gap-3 rounded-lg border border-ink-500/50 bg-ink-900/50 px-3 py-2"
           >
             <div className="min-w-0">

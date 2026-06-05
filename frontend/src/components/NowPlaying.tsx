@@ -41,6 +41,30 @@ function fmt(t: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+// A slot's script may arrive as a plain string, a structured LLM script object
+// ({segment_title, timeline:[{kind:"speech", text}]}), or null. Normalize to
+// readable prose so the UI never calls string methods on (or renders) a non-string.
+function scriptToText(script: unknown): string {
+  if (script == null) return "";
+  if (typeof script === "string") return script;
+  if (typeof script === "object") {
+    const s = script as Record<string, unknown>;
+    if (Array.isArray(s.timeline)) {
+      return (s.timeline as Array<Record<string, unknown>>)
+        .filter((it) => it && it.kind === "speech" && typeof it.text === "string")
+        .map((it) => it.text as string)
+        .join(" ");
+    }
+    if (typeof s.segment_title === "string") return s.segment_title as string;
+    try {
+      return JSON.stringify(script);
+    } catch {
+      return "";
+    }
+  }
+  return String(script);
+}
+
 // Flatten a script to plain readable prose — strip emotion tags + speaker
 // markup so it reads as a whisper, not a screenplay.
 function flatten(script: string): string {
@@ -80,15 +104,10 @@ export function NowPlaying({
   // Key on slot_id AND the script itself: evergreen fallbacks all share id:-1,
   // so without the script in the key the ticker/excerpt would go stale when one
   // bulletin hands to the next.
-  const scriptKey = `${current?.slot_id ?? "none"}::${current?.script ?? ""}`;
-  const line = useMemo(
-    () => tickerLine(current?.script ?? null),
-    [scriptKey],
-  );
-  const excerpt = useMemo(
-    () => excerptLine(current?.script ?? null),
-    [scriptKey],
-  );
+  const scriptText = scriptToText(current?.script);
+  const scriptKey = `${current?.slot_id ?? "none"}::${scriptText}`;
+  const line = useMemo(() => tickerLine(scriptText), [scriptKey]);
+  const excerpt = useMemo(() => excerptLine(scriptText), [scriptKey]);
   useEffect(() => setTicker(line), [line]);
 
   if (loading && !current) {
@@ -212,9 +231,9 @@ export function NowPlaying({
             )}
 
             {/* the Roadhouse Hour spoken connective tissue, scrollable */}
-            {current.script && (
+            {scriptText && (
               <div className="mt-4 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-ink-500/60 bg-ink-900/60 p-4 text-sm leading-relaxed text-fog-300">
-                {current.script}
+                {scriptText}
               </div>
             )}
 
@@ -340,9 +359,9 @@ export function NowPlaying({
         )}
 
         {/* Real-slot read-along: the full generated script, scrollable. */}
-        {current.script && !isFallback && (
+        {scriptText && !isFallback && (
           <div className="mt-4 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-ink-500/60 bg-ink-900/60 p-4 text-sm leading-relaxed text-fog-300">
-            {current.script}
+            {scriptText}
           </div>
         )}
 
