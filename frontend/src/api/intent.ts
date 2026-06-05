@@ -6,7 +6,7 @@
 // ("Objects are not valid as a React child"), so every surface that shows an
 // intent must funnel through here.
 
-import type { Intent, SlotIntent, WheelRole } from "./types";
+import type { Intent, NowPlayingMusic, SlotIntent, WheelRole } from "./types";
 
 export function isStructuredIntent(intent: Intent): intent is SlotIntent {
   return typeof intent === "object" && intent !== null;
@@ -116,4 +116,82 @@ export function injectionBadges(intent: Intent): InjectionBadge[] {
   }
 
   return badges;
+}
+
+/**
+ * The track title queued/airing for a slot, if any — read from the slot's
+ * structured intent (`track_title`). Pure/defensive; null for non-music slots
+ * or unstructured intents. Used by ComingUp to show a small ♪ + title.
+ */
+export function intentTrackTitle(intent: Intent): string | null {
+  if (!isStructuredIntent(intent)) return null;
+  return pickString(intent.track_title);
+}
+
+/** Does this slot's intent bind a real (or pending) music track? */
+export function intentHasTrack(intent: Intent): boolean {
+  if (!isStructuredIntent(intent)) return false;
+  return (
+    intent.track_id != null ||
+    intent.music_track_id != null ||
+    pickString(intent.track_title) != null ||
+    intent.song_request_id != null ||
+    intent.pending_track_job != null
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Now-playing music descriptor
+// ---------------------------------------------------------------------------
+// What the player needs to render the "NOW PLAYING ♪" music state. We funnel
+// the top-level payload fields (preferred — the backend resolves the actual
+// aired track) through here, falling back to the slot's structured intent so a
+// music slot still reads as music even before the backend join lands.
+export interface MusicNow {
+  /** Has enough signal to render the music state at all. */
+  hasMusic: boolean;
+  title: string | null;
+  artist: string | null;
+  mood: string | null;
+  /** Bare caller name for the "for <caller>" dedication line, when a request. */
+  dedication: string | null;
+  isStationId: boolean;
+}
+
+export interface MusicNowSource extends Partial<NowPlayingMusic> {
+  intent?: Intent;
+  show_type?: string | null;
+}
+
+/**
+ * Resolve the on-air music descriptor from a now-playing payload. Prefers the
+ * explicit top-level track fields the backend surfaces for a music slot, then
+ * falls back to the structured intent (`track_title` + `shoutout`). `hasMusic`
+ * is true when we have either an explicit title or the intent binds a track —
+ * so the player only switches to the music card when there's a real song to
+ * name, never for a bare music_block of pure DJ talk.
+ */
+export function nowPlayingMusic(src: MusicNowSource): MusicNow {
+  const intent = src.intent ?? null;
+  const structured = isStructuredIntent(intent) ? intent : null;
+
+  const title =
+    pickString(src.track_title) ??
+    (structured ? pickString(structured.track_title) : null);
+  const artist = pickString(src.track_artist);
+  const mood =
+    pickString(src.track_mood) ?? pickString(src.track_genre) ?? null;
+  const dedication =
+    pickString(src.track_dedication) ??
+    (structured ? pickString(structured.shoutout) : null);
+  const isStationId =
+    src.is_station_id === true || src.show_type === "station_id";
+
+  const hasMusic =
+    title != null ||
+    src.music_track_id != null ||
+    isStationId ||
+    intentHasTrack(intent);
+
+  return { hasMusic, title, artist, mood, dedication, isStationId };
 }

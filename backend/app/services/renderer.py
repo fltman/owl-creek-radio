@@ -10,16 +10,26 @@ Pipeline (docs/04):
   7. set slot status=ready + audio_path + duration_sec + script + composition_log
 On error: status=failed + error.
 
-PHASE-1 GUARANTEE: a talk/news/weather/commercial/station_id segment renders
-with TTS only — it never calls the paid Music API. A music bed is mixed in ONLY
-when a ready library bed already exists for the slot's mood.
+PHASE-1 GUARANTEE: a talk/news/weather/commercial segment renders with TTS only
+— it never calls the paid Music API. A music bed is mixed in ONLY when a ready
+library bed already exists for the slot's mood.
+
+PHASE-4 REAL MUSIC ON AIR: a ``music_block`` slot (The Roadhouse Hour) renders
+TRACK-BACKED — a SHORT DJ intro (the show's cast voice) then an ACTUAL library
+song, each loudnorm'd to the −16 LUFS station target and concatenated into one
+slot mp3. The track is the Director-injected dedication (``intent.track_id``)
+when present, else the least-recently-played library ``track`` matching the
+show's palette. A ``station_id`` slot PREFERS an imported sung ident
+(role=station_id/jingle) when one exists, falling back to the TTS ident. Both
+paths use only files already on disk (library audio) + TTS — NO paid Music call.
 
 PHASE-2 DRY RUN: when ``settings.RENDER_DRY_RUN`` is true the whole LLM/TTS/Music
-chain is skipped and a quiet placeholder of the slot's target duration is
-synthesized with ffmpeg instead (see ``_render_dry_run_sync``). This exercises
-the SAME ``planned/failed -> rendering -> ready`` transitions and file output so
-the playout/buffer loop can be tested live at zero cost. Real-mode behavior is
-unchanged.
+chain is skipped and a placeholder is synthesized with ffmpeg instead (see
+``_render_dry_run_sync``). The music_block/station_id paths STILL produce a real
+TRACK-BACKED slot (a real library track + a synthesized placeholder intro) so the
+music path is verifiable at zero cost. This exercises the SAME
+``planned/failed -> rendering -> ready`` transitions and file output so the
+playout/buffer loop can be tested live for free. Real-mode behavior is unchanged.
 """
 
 from __future__ import annotations
@@ -37,6 +47,14 @@ from . import elevenlabs_tts, ffmpeg_mix, llm, memory, music_matcher
 
 class RenderError(RuntimeError):
     pass
+
+
+# The Roadhouse Hour DJ "speaks little, every word placed" — the music_block
+# script is only the spoken connective tissue around the song, so we cap the
+# intro to a couple of short utterances no matter what the writer returns.
+MUSIC_INTRO_UTTERANCE_CAP = 2
+# Dry-run placeholder intro length (seconds) for a track-backed segment.
+DRY_RUN_INTRO_SECONDS = 4.0
 
 
 def _load_json(value: Any) -> Any:
@@ -162,10 +180,49 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
     work_dir.mkdir(parents=True, exist_ok=True)
     final_mp3 = settings.media_dir / "slots" / f"{slot_id}.mp3"
 
-    # Zero-cost live-loop testing: synthesize a placeholder and skip ALL the
-    # LLM/TTS/Music API calls, while exercising the identical status transitions
-    # (planned/failed -> rendering -> ready) and file output (slots/<id>.mp3).
-    if settings.RENDER_DRY_RUN:
+    dry_run = bool(settings.RENDER_DRY_RUN)
+    intent = _load_json(slot.get("intent")) or {}
+
+    # --- Phase-4 dispatch: track-backed music + sung station idents -----------
+    # These paths run in BOTH real and dry-run mode (the music must actually air
+    # even when verifying the loop at zero cost): they select a REAL library
+    # track and, in dry-run, swap only the LLM/TTS DJ intro for a synthesized
+    # placeholder — NO paid API is touched. They run BEFORE the generic dry-run
+    # placeholder so a music_block/station_id slot is always TRACK-BACKED.
+    if show is not None and show.get("type") == "music_block":
+        try:
+            return _render_music_block(
+                conn, slot_id, slot, show, station_ctx, intent, work_dir,
+                final_mp3, dry_run=dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001 — record + surface on the slot
+            conn.execute(
+                "UPDATE schedule_slots SET status='failed', error=?, "
+                "render_attempts=render_attempts+1 WHERE id=?",
+                (str(exc)[:1000], slot_id),
+            )
+            raise
+
+    if show is not None and show.get("type") == "station_id":
+        try:
+            sung = _render_station_id_with_ident(
+                conn, slot_id, slot, show, intent, final_mp3, dry_run=dry_run
+            )
+        except Exception as exc:  # noqa: BLE001
+            conn.execute(
+                "UPDATE schedule_slots SET status='failed', error=?, "
+                "render_attempts=render_attempts+1 WHERE id=?",
+                (str(exc)[:1000], slot_id),
+            )
+            raise
+        if sung is not None:
+            return sung
+        # else: no sung ident available → fall through to the TTS/dry-run ident.
+
+    # Zero-cost live-loop testing for the spoken types: synthesize a placeholder
+    # and skip ALL the LLM/TTS/Music API calls, while exercising the identical
+    # status transitions (planned/failed -> rendering -> ready) + file output.
+    if dry_run:
         return _render_dry_run_sync(conn, slot_id, slot, show, final_mp3)
 
     try:
@@ -175,7 +232,6 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
         # --- Stage 1: script ---
         tips = _select_tips(conn, show, slot_id)
         memory_digest = memory.build_digest(conn)
-        intent = _load_json(slot.get("intent")) or {}
         script = asyncio.run(
             llm.write_script(
                 station_ctx,
@@ -324,6 +380,325 @@ def _track_path(conn: sqlite3.Connection, track_id: Optional[int]) -> Optional[P
         return None
     p = settings.media_dir / row["path"]
     return p if p.exists() else None
+
+
+def _track_row(conn: sqlite3.Connection, track_id: Optional[int]) -> Optional[dict[str, Any]]:
+    """Resolve a ready music_track id to its full row IF the file exists, else None."""
+    if not track_id:
+        return None
+    row = conn.execute("SELECT * FROM music_tracks WHERE id=?", (track_id,)).fetchone()
+    if not row or row["status"] != "ready" or not row["path"]:
+        return None
+    if not (settings.media_dir / row["path"]).exists():
+        return None
+    return dict(row)
+
+
+def _recent_aired_track_ids(conn: sqlite3.Connection, limit: int = 1) -> list[int]:
+    """The ``music_track_id``s of the most-recently-aired music slots.
+
+    Used to avoid repeating the immediately-previous song. Derived from the
+    durable ``schedule_slots`` (aired, music-backed) so it survives restarts.
+    """
+    rows = conn.execute(
+        "SELECT music_track_id FROM schedule_slots "
+        "WHERE status='aired' AND music_track_id IS NOT NULL "
+        "ORDER BY aired_at DESC, seq DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [int(r["music_track_id"]) for r in rows if r["music_track_id"] is not None]
+
+
+def _select_music_track(
+    conn: sqlite3.Connection, show: dict[str, Any], intent: dict[str, Any]
+) -> Optional[dict[str, Any]]:
+    """Pick the song a music_block slot will AIR (phase 4).
+
+    Precedence:
+      1. an explicit Director-injected dedication (``intent.track_id``) — honor
+         the listener's request and air that exact track;
+      2. else the least-recently-played library ``role='track'`` song matching the
+         show's palette (``music_mood``), avoiding the immediately-previous track
+         so the catalog rotates and nothing repeats back-to-back.
+    Returns the full track row (with on-disk path) or None when the library is
+    empty.
+    """
+    assigned = _track_row(conn, intent.get("track_id"))
+    if assigned is not None:
+        return assigned
+    avoid = _recent_aired_track_ids(conn, limit=1)
+    mood = show.get("music_mood")
+    track = music_matcher.pick_track(conn, mood=mood, avoid_ids=avoid)
+    if track is None:
+        # last resort: ignore palette entirely.
+        track = music_matcher.pick_track(conn, avoid_ids=avoid)
+    return track
+
+
+def _finalize_slot(
+    conn: sqlite3.Connection,
+    slot_id: int,
+    final_mp3: Path,
+    script: dict[str, Any],
+    composition: dict[str, Any],
+    *,
+    music_track_id: Optional[int] = None,
+) -> dict[str, Any]:
+    """Write the ready row (audio_path, duration, script, composition_log).
+
+    Shared finisher for the phase-4 track-backed paths — measures duration via
+    ffprobe and flips the slot to ``ready`` exactly like the talk path does, also
+    mirroring the aired ``music_track_id`` onto the slot for the rotation/now-
+    playing views.
+    """
+    duration = round(ffmpeg_mix.probe_duration(final_mp3))
+    rel_audio = str(final_mp3.relative_to(settings.media_dir))
+    conn.execute(
+        "UPDATE schedule_slots SET status='ready', audio_path=?, duration_sec=?, "
+        "script=?, composition_log=?, music_track_id=COALESCE(?, music_track_id), "
+        "error=NULL, rendered_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?",
+        (
+            rel_audio,
+            duration,
+            json.dumps(script, ensure_ascii=False),
+            json.dumps(composition, ensure_ascii=False),
+            music_track_id,
+            slot_id,
+        ),
+    )
+    return _get_slot(conn, slot_id)
+
+
+def _mark_dedication_aired(
+    conn: sqlite3.Connection, slot_id: int, intent: dict[str, Any]
+) -> None:
+    """Record the slot↔song-request join so the post-air hook marks it aired.
+
+    A Director-injected dedication carries ``song_request_id`` (or
+    ``pending_song_request_id``) in the slot intent. We ensure the
+    ``slot_song_requests`` row exists now — the existing ``memory.post_air_hook``
+    flips the request to ``status='aired'`` + ``used_in_slot_id`` once the slot
+    actually airs (never at render time, so a re-planned/never-aired slot can't
+    falsely consume a request).
+    """
+    req_id = intent.get("song_request_id") or intent.get("pending_song_request_id")
+    if not req_id:
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO slot_song_requests (slot_id, song_request_id) "
+        "VALUES (?,?)",
+        (slot_id, int(req_id)),
+    )
+
+
+def _music_intro_voiceover(
+    conn: sqlite3.Connection,
+    slot_id: int,
+    slot: dict[str, Any],
+    show: dict[str, Any],
+    station_ctx: dict[str, Any],
+    intent: dict[str, Any],
+    track: dict[str, Any],
+    work_dir: Path,
+    *,
+    dry_run: bool,
+) -> tuple[Optional[Path], dict[str, Any]]:
+    """Produce the SHORT DJ intro voiceover for a music_block, or None.
+
+    Real mode: the LLM writes the spoken connective tissue (the Roadhouse host's
+    atmospheric intro / back-announce, reading the dedication when the slot
+    carries one), capped to ``MUSIC_INTRO_UTTERANCE_CAP`` short utterances; each
+    is TTS'd with the show's cast voice and concatenated into ``intro.wav``.
+
+    Dry-run: NO LLM/TTS — a short synthesized placeholder tone stands in for the
+    intro so the path is verifiable at zero cost. Returns ``(intro_wav, script)``;
+    ``intro_wav`` may be None if no speech was produced (the track airs bare).
+    """
+    if dry_run:
+        intro = work_dir / "intro.wav"
+        ffmpeg_mix.synthesize_placeholder_wav(intro, DRY_RUN_INTRO_SECONDS)
+        script = {
+            "segment_title": f"[dry-run] {show.get('name')} — {track.get('title')}",
+            "mode": "dry_run",
+            "timeline": [{"kind": "music_solo", "seconds": DRY_RUN_INTRO_SECONDS}],
+        }
+        return intro, script
+
+    # Real mode: write a short intro script and voice it with the cast DJ voice.
+    tips = _select_tips(conn, show, slot_id)
+    memory_digest = memory.build_digest(conn)
+    # Tell the writer which track is airing + the dedication so the intro is about
+    # THIS song; the show.prompt already constrains tone/length.
+    music_intent = dict(intent)
+    music_intent["now_airing_track"] = {
+        "title": track.get("title"),
+        "mood": track.get("mood"),
+        "genre": track.get("genre"),
+    }
+    script = asyncio.run(
+        llm.write_script(
+            station_ctx,
+            show,
+            tips,
+            memory_digest,
+            model=station_ctx.get("writer_model"),
+            intent=music_intent,
+        )
+    )
+    (work_dir / "script.json").write_text(
+        json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    speeches = _speech_items(script)[:MUSIC_INTRO_UTTERANCE_CAP]
+    if not speeches:
+        return None, script
+
+    wavs: list[Path] = []
+    for i, item in enumerate(speeches):
+        voice_id = _voice_for_speaker(show, item)
+        out = work_dir / f"vo_{i:03d}.wav"
+        elevenlabs_tts.render_utterance_wav(
+            item, voice_id, out, model_id=settings.ELEVENLABS_TTS_MODEL
+        )
+        wavs.append(out)
+    intro = work_dir / "intro.wav"
+    ffmpeg_mix.concat_voiceover(wavs, intro)
+    return intro, script
+
+
+def _render_music_block(
+    conn: sqlite3.Connection,
+    slot_id: int,
+    slot: dict[str, Any],
+    show: dict[str, Any],
+    station_ctx: dict[str, Any],
+    intent: dict[str, Any],
+    work_dir: Path,
+    final_mp3: Path,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Render a TRACK-BACKED Roadhouse Hour slot: DJ intro + an ACTUAL song.
+
+    1. choose the track (dedication ``intent.track_id`` else least-recently-played
+       palette match, avoiding the immediately-previous song);
+    2. render a short DJ intro (cast voice) that reads any dedication on air —
+       or, in dry-run, a synthesized placeholder intro (no LLM/TTS);
+    3. concat [intro] + [library track], each loudnorm'd to the −16 LUFS station
+       target, into one slot mp3;
+    4. bump the track's least-recently-played rotation stats and record the
+       dedication's slot↔request join so it's marked aired post-air.
+    composition_log records ``{mode, track_id, track_title, dedication, ...}``.
+    """
+    track = _select_music_track(conn, show, intent)
+    if track is None:
+        raise RenderError("music_block: library has no playable track")
+    track_file = settings.media_dir / track["path"]
+    dedication = intent.get("shoutout")
+
+    intro_wav, script = _music_intro_voiceover(
+        conn, slot_id, slot, show, station_ctx, intent, track, work_dir,
+        dry_run=dry_run,
+    )
+
+    ffmpeg_mix.mix_track_segment(
+        track_file, final_mp3, intro_wav=intro_wav, work_dir=work_dir
+    )
+
+    composition = {
+        "mode": "dry_run_track" if dry_run else "music_block",
+        "show_id": show["id"],
+        "show_type": show.get("type"),
+        "path": "track_backed",
+        "track_id": int(track["id"]),
+        "track_title": track.get("title"),
+        "track_mood": track.get("mood"),
+        "dedication": dedication,
+        "had_intro": intro_wav is not None,
+        "is_dedication": bool(intent.get("track_id")),
+        "bed": None,
+    }
+
+    # Rotation bookkeeping: this song just went to air.
+    music_matcher.bump_play_stats(conn, int(track["id"]))
+    # If this aired a listener's dedication, make sure it gets marked aired.
+    _mark_dedication_aired(conn, slot_id, intent)
+
+    return _finalize_slot(
+        conn, slot_id, final_mp3, script, composition,
+        music_track_id=int(track["id"]),
+    )
+
+
+def _pick_station_ident(conn: sqlite3.Connection) -> Optional[dict[str, Any]]:
+    """Least-recently-played imported sung ident (role=station_id or jingle).
+
+    Prefers the sung station logos ('The Owl Call', 'Ninety-Nine Point Three',
+    the 'Damn Fine' jingle) so a This Is KOWL slot can air a real ident instead
+    of a TTS line. Rotates least-recently-played so the same ident isn't repeated
+    back-to-back. Returns the track row (file confirmed on disk) or None.
+    """
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM music_tracks WHERE status='ready' AND path IS NOT NULL "
+            "AND role IN ('station_id','jingle') "
+            "ORDER BY (last_played_at IS NOT NULL), last_played_at, RANDOM()"
+        ).fetchall()
+    ]
+    for r in rows:
+        if (settings.media_dir / r["path"]).exists():
+            return r
+    return None
+
+
+def _render_station_id_with_ident(
+    conn: sqlite3.Connection,
+    slot_id: int,
+    slot: dict[str, Any],
+    show: dict[str, Any],
+    intent: dict[str, Any],
+    final_mp3: Path,
+    *,
+    dry_run: bool = False,
+) -> Optional[dict[str, Any]]:
+    """Air an imported sung ident for a station_id slot when one exists.
+
+    Picks the least-recently-played sung ident, loudnorm's it to the station
+    target, and uses it AS the slot audio (idents are short pre-normalized
+    one-shots — no intro, no bed). Bumps its rotation stats. Returns the ready
+    slot dict, or None when no sung ident is available (caller then falls back to
+    the existing TTS / dry-run ident path). Works identically in dry-run — a sung
+    ident is a library file, so no paid API is involved either way.
+    """
+    ident = _pick_station_ident(conn)
+    if ident is None:
+        return None
+    ident_file = settings.media_dir / ident["path"]
+
+    # Single library asset → just loudnorm it to the station target (no intro).
+    ffmpeg_mix.mix_track_segment(ident_file, final_mp3, intro_wav=None)
+
+    script = {
+        "segment_title": ident.get("title") or "This Is KOWL",
+        "mode": "dry_run_ident" if dry_run else "sung_ident",
+        "timeline": [],
+    }
+    composition = {
+        "mode": "dry_run_ident" if dry_run else "sung_ident",
+        "show_id": show["id"],
+        "show_type": show.get("type"),
+        "path": "sung_ident",
+        "track_id": int(ident["id"]),
+        "track_title": ident.get("title"),
+        "track_role": ident.get("role"),
+        "bed": None,
+    }
+    music_matcher.bump_play_stats(conn, int(ident["id"]))
+    return _finalize_slot(
+        conn, slot_id, final_mp3, script, composition,
+        music_track_id=int(ident["id"]),
+    )
 
 
 def _maybe_library_bed(

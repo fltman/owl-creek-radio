@@ -66,6 +66,18 @@ def _intent_directions(intent: Optional[dict[str, Any]]) -> str:
             "EARLIER TONIGHT (reference these moments to keep continuity): "
             + " | ".join(str(t) for t in threads if t)
         )
+    now_airing = intent.get("now_airing_track")
+    if isinstance(now_airing, dict) and now_airing.get("title"):
+        facets = ", ".join(
+            str(now_airing[k]) for k in ("mood", "genre") if now_airing.get(k)
+        )
+        lines.append(
+            "NOW AIRING — your intro leads straight into this exact track, so "
+            "frame IT (do not introduce a different song): "
+            f"\"{now_airing['title']}\""
+            + (f" ({facets})" if facets else "")
+            + ". Keep it short — a few breaths of scene-setting, then let it play."
+        )
     shoutout = intent.get("shoutout")
     if shoutout:
         lines.append(

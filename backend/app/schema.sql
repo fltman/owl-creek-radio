@@ -55,6 +55,8 @@ CREATE TABLE music_tracks (
     status          TEXT    NOT NULL DEFAULT 'ready' CHECK (status IN
                       ('generating','ready','failed')),
     output_format   TEXT,                          -- e.g. mp3_44100_128
+    play_count      INTEGER NOT NULL DEFAULT 0,    -- phase-4 rotation: times aired
+    last_played_at  TEXT,                          -- phase-4 rotation: least-recently-played order
     created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX idx_music_source ON music_tracks(source);
@@ -62,6 +64,8 @@ CREATE INDEX idx_music_role   ON music_tracks(role);
 CREATE INDEX idx_music_mood   ON music_tracks(mood);
 CREATE INDEX idx_music_status ON music_tracks(status);
 CREATE INDEX idx_music_hash   ON music_tracks(prompt_hash);
+-- phase-4 rotation: least-recently-played ordering within a role.
+CREATE INDEX idx_music_rotation ON music_tracks(role, status, last_played_at);
 
 -- tips
 CREATE TABLE tips (

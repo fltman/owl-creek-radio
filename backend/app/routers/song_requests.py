@@ -131,7 +131,23 @@ def fulfill(
             resolution="matched", music_track_id=track["id"], song_request_id=req_id
         )
 
-    # No library match → generate on demand (queued; never blocks playout).
+    # No library match. The paid on-demand path (ElevenLabs Music v2) is GUARDED:
+    # it must never fire in a dry-run/test context, and the operator can switch it
+    # off entirely. When disabled we DON'T spend money or strand the request in a
+    # 'generating' state — we leave it pending for a later planning/import pass.
+    if settings.RENDER_DRY_RUN or not settings.MUSIC_GEN_ENABLED:
+        conn.execute(
+            "UPDATE song_requests SET status='pending' WHERE id=?", (req_id,)
+        )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "no library match and on-demand music generation is disabled "
+            "(RENDER_DRY_RUN/MUSIC_GEN_ENABLED) — request left pending",
+        )
+
+    # Generate on demand (queued; never blocks playout). The background worker
+    # composes via ElevenLabs Music v2, caches by prompt_hash, and flips the row
+    # to 'ready'; the reserved slot picks it up when the renderer runs.
     prompt = request.get("description") or "an eerie, dreamy late-night track"
     cur = conn.execute(
         "INSERT INTO music_tracks (source, role, prompt, status, output_format) "

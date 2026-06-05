@@ -256,7 +256,29 @@ export type FallbackKind = "evergreen" | "bed";
 
 // now-playing and next both return a "now-playing" shaped payload. The fallback
 // bed comes back as id:-1 with is_fallback:true and no real slot consumed.
-export interface NowPlaying {
+// Phase 4 — when a music_block/song slot is on air the backend surfaces the
+// actual track it is airing so the player can render a real "NOW PLAYING ♪"
+// state instead of just the DJ's talk. All fields are optional/back-compatible:
+// older payloads (and every non-music slot) simply omit them and the UI falls
+// back to the talk/bulletin/bed states. A dedication (`track_dedication`, "for
+// <caller>") is present only when the track airs a listener's song request.
+export interface NowPlayingMusic {
+  /** The library/EL track id being aired in this slot. */
+  music_track_id?: number | null;
+  /** The track's display title (the song the DJ is spinning). */
+  track_title?: string | null;
+  /** Performer/credit when the library row carries one. */
+  track_artist?: string | null;
+  /** Mood facet for a tasteful sub-label under the title. */
+  track_mood?: string | null;
+  track_genre?: string | null;
+  /** "for <caller>" — set only when this track answers a song request. */
+  track_dedication?: string | null;
+  /** True for a sung station ident airing as the music asset. */
+  is_station_id?: boolean;
+}
+
+export interface NowPlaying extends NowPlayingMusic {
   slot_id: number;
   seq: number | null;
   show_id: number | null;
@@ -292,6 +314,11 @@ export interface ComingUpItem {
   intent: Intent;
   status: SlotStatus;
   duration_sec: number | null;
+  // Phase 4 — for an upcoming music_block/song slot the backend may surface the
+  // track that's queued so the rail can show a small ♪ + title. Optional /
+  // back-compatible; the intent's `track_title` remains the fallback source.
+  music_track_id?: number | null;
+  track_title?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -397,6 +424,11 @@ export interface MusicTrack {
   status: MusicStatus;
   output_format: string | null;
   created_at: string;
+  // Phase 4 rotation — the renderer plays library tracks least-recently-played,
+  // so the admin library surfaces how often / how recently each has aired.
+  // Optional + back-compatible: older payloads omit these (treat as 0 / never).
+  play_count?: number | null;
+  last_played_at?: string | null;
 }
 
 export interface MusicRegister {

@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     # a placeholder segment with ffmpeg instead. Exercises the SAME status
     # transitions + file output as a real render. Default off (real renders).
     RENDER_DRY_RUN: bool = False
+    # Phase-4 on-demand ElevenLabs Music v2 generation for UNMATCHED song
+    # requests. Default on for prod, but the paid call is ALSO hard-gated behind
+    # RENDER_DRY_RUN (a dry-run/test render must never spend money), so flipping
+    # this off is a second, explicit kill-switch for the paid generation path.
+    MUSIC_GEN_ENABLED: bool = True
 
     # --- Web ---
     API_PORT: int = 8090

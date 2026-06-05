@@ -26,6 +26,22 @@ const STATUS_STYLE: Record<string, string> = {
   failed: "border-signal-red/60 bg-signal-red/10 text-signal-red",
 };
 
+// "last played" relative label so the least-recently-played rotation is legible
+// at a glance ("never", "12m ago", "3d ago"). Tolerates a null/blank timestamp.
+function lastPlayedLabel(iso: string | null | undefined): string {
+  if (!iso) return "never played";
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "never played";
+  const secs = Math.max(0, (Date.now() - then) / 1000);
+  if (secs < 60) return "just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
 export function MusicLibrary() {
   const [tracks, setTracks] = useState<MusicTrack[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +247,28 @@ export function MusicLibrary() {
                         .filter(Boolean)
                         .join(" · ")}
                       {t.duration_sec ? ` · ${t.duration_sec}s` : ""}
+                    </div>
+                    {/* rotation — least-recently-played picks the next track, so
+                        surface how often / how recently each has aired. */}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-teal-deep/50 bg-teal-deep/10 px-2 py-0.5 text-teal-glow/90"
+                        title="Times this track has aired"
+                      >
+                        <span aria-hidden="true">▶</span>
+                        {t.play_count ?? 0} play{(t.play_count ?? 0) === 1 ? "" : "s"}
+                      </span>
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-ink-500 bg-ink-700/50 px-2 py-0.5 text-fog-400"
+                        title={
+                          t.last_played_at
+                            ? `Last aired ${t.last_played_at}`
+                            : "Has not aired yet"
+                        }
+                      >
+                        <span aria-hidden="true">⟲</span>
+                        {lastPlayedLabel(t.last_played_at)}
+                      </span>
                     </div>
                   </div>
                   <button

@@ -279,6 +279,79 @@ def mix_with_bed(
 
 
 # ---------------------------------------------------------------------------
+# Track-backed music segment (DJ intro + library song) — phase 4
+# ---------------------------------------------------------------------------
+
+
+def _normalize_to_canon_wav(in_path: Path, out_wav: Path) -> Path:
+    """Loudnorm one input to the station target (-16 LUFS) → canonical WAV.
+
+    Single-pass linear loudnorm (the body is short enough that the two-pass cost
+    isn't worth it per-input; the FINAL concatenated segment gets the verified
+    two-pass treatment). Resampled to 48 kHz / stereo so the concat graph never
+    negotiates format — same canonical-intermediate discipline as the rest.
+    """
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    af = (
+        f"loudnorm=I={LOUDNORM_I}:TP={LOUDNORM_TP}:LRA={LOUDNORM_LRA}:linear=true,"
+        f"aformat=channel_layouts=stereo,aresample={CANON_AR}"
+    )
+    args = [
+        ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(in_path),
+        "-af", af,
+        "-ar", str(CANON_AR), "-ac", str(CANON_AC), "-c:a", "pcm_s16le",
+        str(out_wav),
+    ]
+    _run(args)
+    return out_wav
+
+
+def mix_track_segment(
+    track_file: Path,
+    out_mp3: Path,
+    intro_wav: Optional[Path] = None,
+    work_dir: Optional[Path] = None,
+) -> Path:
+    """The Roadhouse Hour music segment: [DJ intro] then the [library track].
+
+    Each input area is loudnorm'd to the -16 LUFS station target so the song sits
+    LEVEL with the talk (docs/04 §Stage 4 "one loudness target station-wide"),
+    then concatenated into one segment and given the verified two-pass R128 pass
+    so the final MP3 matches every other slot. ``intro_wav`` is the spoken
+    back-announce/intro; when omitted (rare) the track airs on its own.
+
+    This path performs NO paid API calls — it only mixes files already on disk
+    (a library track + a TTS/placeholder intro the caller produced).
+    """
+    work_dir = work_dir or out_mp3.parent
+    work_dir.mkdir(parents=True, exist_ok=True)
+    segment_wav = work_dir / "music_segment.wav"
+
+    track_norm = _normalize_to_canon_wav(track_file, work_dir / "track_norm.wav")
+
+    if intro_wav and Path(intro_wav).exists():
+        intro_norm = _normalize_to_canon_wav(intro_wav, work_dir / "intro_norm.wav")
+        # concat the (already canonical) intro then the track.
+        filt = (
+            "[0:a]apad=pad_dur=0.35[intro];"
+            "[intro][1:a]concat=n=2:v=0:a=1[seg]"
+        )
+        args = [
+            ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(intro_norm), "-i", str(track_norm),
+            "-filter_complex", filt,
+            "-map", "[seg]", "-ar", str(CANON_AR), "-ac", str(CANON_AC),
+            "-c:a", "pcm_s16le", str(segment_wav),
+        ]
+        _run(args)
+    else:
+        segment_wav = track_norm
+
+    return loudnorm_to_mp3(segment_wav, out_mp3)
+
+
+# ---------------------------------------------------------------------------
 # Dry-run placeholder segment (zero-cost live-loop testing)
 # ---------------------------------------------------------------------------
 
@@ -316,6 +389,35 @@ def synthesize_placeholder(out_mp3: Path, seconds: float) -> Path:
     ]
     _run(args)
     return out_mp3
+
+
+def synthesize_placeholder_wav(out_wav: Path, seconds: float) -> Path:
+    """Synthesize a short canonical-WAV placeholder (no loudnorm/encode).
+
+    The RENDER_DRY_RUN counterpart of a TTS DJ intro: a brief soft tone the
+    track-backed music path can concat in front of a real library song WITHOUT
+    any LLM/TTS call. Output is the canonical 48 kHz/stereo/s16le intermediate so
+    ``mix_track_segment`` ingests it directly.
+    """
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    dur = max(0.5, float(seconds))
+    fade = min(0.4, dur / 4.0)
+    fade_out_start = max(0.0, dur - fade)
+    filt = (
+        f"[0:a]volume=0.18,afade=t=in:st=0:d={fade:.2f},"
+        f"afade=t=out:st={fade_out_start:.2f}:d={fade:.2f},"
+        f"aformat=channel_layouts=stereo,aresample={CANON_AR}[out]"
+    )
+    args = [
+        ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-t", f"{dur:.2f}",
+        "-i", f"sine=frequency=146:sample_rate={CANON_AR}",
+        "-filter_complex", filt,
+        "-map", "[out]", "-ar", str(CANON_AR), "-ac", str(CANON_AC),
+        "-c:a", "pcm_s16le", str(out_wav),
+    ]
+    _run(args)
+    return out_wav
 
 
 # ---------------------------------------------------------------------------

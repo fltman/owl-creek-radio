@@ -52,6 +52,32 @@ def schema_applied(conn: sqlite3.Connection) -> bool:
     return row is not None
 
 
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r[1] for r in rows}
+
+
+def ensure_music_rotation_columns(conn: sqlite3.Connection) -> None:
+    """Phase-4 rotation: add ``play_count`` + ``last_played_at`` to music_tracks.
+
+    Guarded by ``PRAGMA table_info`` so it's idempotent on already-migrated DBs
+    (mirrors the phase-2.5 ``ensure_migrations`` discipline). The same columns are
+    in ``schema.sql`` for fresh databases; this back-fills the sentinel-guarded
+    existing one. A least-recently-played index is added IF NOT EXISTS.
+    """
+    cols = _column_names(conn, "music_tracks")
+    if "play_count" not in cols:
+        conn.execute(
+            "ALTER TABLE music_tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0"
+        )
+    if "last_played_at" not in cols:
+        conn.execute("ALTER TABLE music_tracks ADD COLUMN last_played_at TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_music_rotation "
+        "ON music_tracks(role, status, last_played_at)"
+    )
+
+
 def ensure_dirs() -> None:
     """Create data/ and data/media/{slots,music,fallback,evergreens}/ if missing."""
     media = settings.media_dir
@@ -65,12 +91,14 @@ def ensure_migrations(conn: sqlite3.Connection) -> None:
     """Idempotently apply post-sentinel schema additions on every startup.
 
     The whole ``schema.sql`` is guarded by the ``station_context`` sentinel, so
-    tables added later (the phase-2.5 ``evergreens`` pool) would never reach an
-    existing DB. Each statement here is ``IF NOT EXISTS`` and safe to run on both
-    fresh and already-migrated databases.
+    tables added later (the phase-2.5 ``evergreens`` pool) — and columns added
+    later (the phase-4 music rotation fields) — would never reach an existing DB.
+    Each statement here is ``IF NOT EXISTS`` / pragma-guarded and safe to run on
+    both fresh and already-migrated databases.
     """
     for stmt in EVERGREENS_DDL:
         conn.execute(stmt)
+    ensure_music_rotation_columns(conn)
 
 
 def apply_schema(conn: sqlite3.Connection) -> bool:

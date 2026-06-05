@@ -34,6 +34,16 @@ def prompt_hash(prompt: str, music_length_ms: int, output_format: str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+class MusicGenerationDisabled(RuntimeError):
+    """Raised when a paid Music compose is attempted while it is hard-disabled.
+
+    The paid ElevenLabs Music call must NEVER fire in a dry-run/test context or
+    when the operator has switched generation off. This is the last-line guard at
+    the API boundary itself, so no caller (router, background task, or test) can
+    spend money by accident — it fires before the client is ever built.
+    """
+
+
 def compose(
     prompt: str,
     music_length_ms: int,
@@ -46,7 +56,17 @@ def compose(
 
     Returns a dict ``{prompt_hash, output_format, composition_plan?}`` for the
     caller to persist into ``music_tracks``.
+
+    GUARD: refuses to run (raising :class:`MusicGenerationDisabled`) whenever
+    ``RENDER_DRY_RUN`` is on or ``MUSIC_GEN_ENABLED`` is off — the paid call is
+    physically unreachable in dry-run/tests, independent of any caller-side gate.
     """
+    if settings.RENDER_DRY_RUN or not settings.MUSIC_GEN_ENABLED:
+        raise MusicGenerationDisabled(
+            "ElevenLabs Music compose is disabled "
+            f"(RENDER_DRY_RUN={settings.RENDER_DRY_RUN}, "
+            f"MUSIC_GEN_ENABLED={settings.MUSIC_GEN_ENABLED})"
+        )
     fmt = output_format or settings.ELEVENLABS_MUSIC_OUTPUT_FORMAT
     client = _client()
     result = client.music.compose_detailed(

@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import { injectionBadges, intentNote } from "../api/intent";
+import { injectionBadges, intentNote, intentTrackTitle } from "../api/intent";
 import type { ComingUpItem } from "../api/types";
+
+// The queued track title for an upcoming slot, preferring the backend's
+// top-level join, falling back to the slot intent. Null when none.
+function comingTrackTitle(it: ComingUpItem): string | null {
+  const top =
+    typeof it.track_title === "string" && it.track_title.trim()
+      ? it.track_title.trim()
+      : null;
+  return top ?? intentTrackTitle(it.intent);
+}
 
 // The "coming up next" rail (player side): the next few not-yet-aired slots by
 // seq, with their render status. Polls /player/coming-up.
@@ -67,6 +77,14 @@ export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
               <div className="truncate text-sm text-fog-200">
                 {it.show_name ?? it.show_type ?? "Untitled slot"}
               </div>
+              {comingTrackTitle(it) && (
+                <div className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-teal-glow/90">
+                  <span aria-hidden="true" className="text-teal-glow/70">
+                    ♪
+                  </span>
+                  <span className="truncate">{comingTrackTitle(it)}</span>
+                </div>
+              )}
               {injectionBadges(it.intent).length > 0 && (
                 <div className="mt-0.5 flex flex-wrap gap-1">
                   {injectionBadges(it.intent).map((b, i) => (

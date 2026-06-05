@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { intentNote } from "../api/intent";
+import { intentNote, nowPlayingMusic } from "../api/intent";
 import type { NowPlaying as NowPlayingDTO } from "../api/types";
 
 // The "on air" card: what's playing now, with the show, intent, a one-line
 // drifting ticker of the script, and the generated script so you can read along
-// with the night. Three states (PLAN §3.5 gap ladder):
-//   - a real slot: ON AIR (red pulse + amber glow while sounding).
+// with the night. Four states (PLAN §3.5 gap ladder + phase-4 music):
+//   - a real MUSIC slot airing an actual track: NOW PLAYING ♪ — a slow vinyl /
+//     amber-teal shimmer card naming the song (title, mood/artist) and, for a
+//     listener's request, the "for <caller>" dedication. Visually distinct from
+//     a talk ON AIR segment (no red on-air pulse, a turning record instead).
+//   - any other real slot (talk/news/weather/sponsor, or a music_block of pure
+//     DJ talk with no resolved track): ON AIR (red pulse + amber glow).
 //   - an evergreen fallback (fallback_kind:"evergreen"): COMMUNITY BULLETIN — a
 //     finite station-voiced Glassfall announcement bridging a buffer gap. Its
 //     own label + a subtler teal indicator (not the ON AIR glow), with the
@@ -109,6 +114,16 @@ export function NowPlaying({
   const isEvergreen = isFallback && current.fallback_kind === "evergreen";
   const isBed = isFallback && !isEvergreen;
 
+  // Phase 4 — a real slot airing an actual song. Funnel the payload + intent
+  // through the shared resolver so the music card only appears when there's a
+  // real track to name (a bare music_block of DJ talk stays ON AIR).
+  const music = nowPlayingMusic({
+    ...current,
+    intent: current.intent,
+    show_type: current.show_type,
+  });
+  const isMusic = !isFallback && music.hasMusic;
+
   const showLabel = current.show_type
     ? (SHOW_LABEL[current.show_type] ?? current.show_type)
     : isEvergreen
@@ -119,6 +134,100 @@ export function NowPlaying({
 
   const remaining =
     durationSec > 0 ? Math.max(0, durationSec - offsetSec) : null;
+
+  // ---- NOW PLAYING ♪ — a real slot airing an actual song -------------------
+  if (isMusic) {
+    const title =
+      music.title ??
+      (music.isStationId ? "Station ident" : current.show_name ?? "Now spinning");
+    const subline = [music.artist, music.mood].filter(Boolean).join(" · ");
+    return (
+      <div className="panel relative overflow-hidden p-6 shadow-glow-teal ring-1 ring-teal-glow/25 transition-shadow duration-700">
+        {/* slow amber→teal drifting glow + a shimmer sweep — the warm hum of a
+            record at the bottom of the night, distinct from the on-air red. */}
+        <div
+          className="pointer-events-none absolute inset-0 animate-drift"
+          style={{
+            backgroundImage:
+              "radial-gradient(45% 60% at 25% 25%, rgba(230,162,74,0.10), transparent 70%)," +
+              "radial-gradient(45% 60% at 80% 80%, rgba(79,184,176,0.10), transparent 70%)",
+          }}
+        />
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-1/3 -skew-x-12 animate-shimmer bg-gradient-to-r from-transparent via-teal-glow/10 to-transparent" />
+        <div className="relative flex items-start gap-5">
+          {/* turning vinyl */}
+          <div className="relative mt-1 hidden shrink-0 sm:block" aria-hidden="true">
+            <div className="animate-spin-slow h-20 w-20 rounded-full bg-[radial-gradient(circle_at_center,#141b22_0,#070a0d_60%)] ring-1 ring-ink-500/70 shadow-inner">
+              {/* concentric grooves */}
+              <div className="absolute inset-1 rounded-full ring-1 ring-ink-500/40" />
+              <div className="absolute inset-3 rounded-full ring-1 ring-ink-500/30" />
+              <div className="absolute inset-5 rounded-full ring-1 ring-ink-500/20" />
+              {/* amber label + spindle */}
+              <div className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-deep/60 ring-1 ring-amber-glow/40">
+                <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink-900" />
+              </div>
+            </div>
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="mb-2 flex flex-wrap items-center gap-3">
+              <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.3em] text-teal-glow">
+                <span aria-hidden="true" className="animate-pulse-soft">
+                  ♪
+                </span>
+                {music.isStationId ? "Station Ident" : "Now Playing"}
+              </span>
+              <span className="chip">{music.isStationId ? "Ident" : "Music"}</span>
+              {current.seq != null && (
+                <span className="chip">seq {current.seq}</span>
+              )}
+              <span className="ml-auto font-mono text-[11px] tabular-nums text-fog-400">
+                {fmt(offsetSec)}
+                {remaining != null && (
+                  <span className="text-fog-400/60"> · −{fmt(remaining)}</span>
+                )}
+              </span>
+            </div>
+
+            <h2 className="truncate text-2xl font-semibold text-fog-200">
+              {title}
+            </h2>
+            {subline && (
+              <p className="mt-0.5 truncate text-sm text-fog-400">{subline}</p>
+            )}
+
+            {/* the dedication — "for <caller>" — only when this song answers a
+                listener's request. The heart of phase 4 made visible. */}
+            {music.dedication && (
+              <p className="mt-3 inline-flex items-center gap-2 rounded-md border border-amber-deep/40 bg-amber-deep/10 px-3 py-1 text-sm italic text-amber-glow/90">
+                <span aria-hidden="true">✦</span> for {music.dedication}
+              </p>
+            )}
+
+            {/* the DJ's intro/back-announce, if the Director left a note */}
+            {intentNote(current.intent) && (
+              <p className="mt-3 text-sm italic text-fog-300">
+                {intentNote(current.intent)}
+              </p>
+            )}
+
+            {/* the Roadhouse Hour spoken connective tissue, scrollable */}
+            {current.script && (
+              <div className="mt-4 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-ink-500/60 bg-ink-900/60 p-4 text-sm leading-relaxed text-fog-300">
+                {current.script}
+              </div>
+            )}
+
+            {current.show_name && !music.isStationId && (
+              <p className="mt-3 text-[11px] uppercase tracking-widest text-fog-400/70">
+                {current.show_name}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Glow: ON AIR amber while sounding; the bed glows a dim red; an evergreen
   // bulletin gets a subtler teal ring — present but quieter than ON AIR, so it
