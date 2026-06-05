@@ -269,7 +269,7 @@ export function usePlayhead(): PlayheadControls {
       try {
         const res = await api.progress({
           slot_id: np.slot_id,
-          offset_sec: el.currentTime,
+          offset_sec: Number.isFinite(el.currentTime) ? el.currentTime : 0,
           playing: true,
         });
         setReadyAhead(res.ready_ahead_seconds);
