@@ -16,12 +16,23 @@ function comingTrackTitle(it: ComingUpItem): string | null {
 // The "coming up next" rail (player side): the next few not-yet-aired slots by
 // seq, with their render status. Polls /player/coming-up.
 
+// Listener-facing status: a song that's rendered is "cued", anything still being
+// prepared is just "coming up" — none of the operator vocabulary (rendering /
+// planned / failed) leaks to the one person listening.
 const STATUS_STYLE: Record<string, string> = {
   ready: "border-teal-deep/70 bg-teal-deep/20 text-teal-glow",
-  rendering: "border-amber-deep/70 bg-amber-deep/20 text-amber-glow",
+  rendering: "border-ink-500 bg-ink-700/50 text-fog-400",
   planned: "border-ink-500 bg-ink-700/50 text-fog-400",
-  failed: "border-signal-red/60 bg-signal-red/10 text-signal-red",
+  failed: "border-ink-500 bg-ink-700/50 text-fog-400",
   aired: "border-ink-500 bg-ink-700/30 text-fog-400",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  ready: "cued",
+  rendering: "coming up",
+  planned: "coming up",
+  failed: "coming up",
+  aired: "aired",
 };
 
 interface Props {
@@ -64,7 +75,7 @@ export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
       )}
       {items.length === 0 && !error && (
         <p className="text-xs text-fog-400">
-          The clock wheel is quiet. Plan ahead in Admin.
+          Quiet on the dial for a moment — the night is still being written.
         </p>
       )}
       <ol className="space-y-2">
@@ -108,7 +119,7 @@ export function ComingUp({ limit = 6, refreshKey = 0 }: Props) {
                 STATUS_STYLE[it.status] ?? STATUS_STYLE.planned
               }`}
             >
-              {it.status}
+              {STATUS_LABEL[it.status] ?? "coming up"}
             </span>
           </li>
         ))}

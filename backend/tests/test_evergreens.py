@@ -128,7 +128,7 @@ def test_player_next_returns_evergreen_not_bed_when_pool_ready(conn):
     assert res["title"] == "The Quiet Room"
     assert isinstance(res.get("script_excerpt"), str)
     # Stable negative payload id, distinct from the bed (-1).
-    assert res["id"] < -1
+    assert res["slot_id"] < -1
 
 
 def test_player_next_falls_back_to_bed_when_no_evergreens(conn):
@@ -137,7 +137,7 @@ def test_player_next_falls_back_to_bed_when_no_evergreens(conn):
     res = playout.advance(conn, None)
     assert res["is_fallback"] is True
     assert res["fallback_kind"] == "bed"
-    assert res["id"] == -1
+    assert res["slot_id"] == -1
 
 
 def test_failed_or_generating_evergreens_are_ignored(conn):
@@ -290,7 +290,7 @@ def test_player_next_endpoint_bed_when_empty(client):
     body = r.json()
     assert body["is_fallback"] is True
     assert body["fallback_kind"] == "bed"
-    assert body["id"] == -1
+    assert body["slot_id"] == -1
 
 
 def test_evergreens_list_and_get_endpoints(client, temp_db):

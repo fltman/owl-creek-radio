@@ -25,7 +25,10 @@ db: ## Apply schema + seed singletons, then seed the Owl Creek demo data
 	cd backend && . .venv/bin/activate && python -m app.init_db && python ../scripts/seed_demo.py
 
 backend: ## Run the FastAPI server (uvicorn --reload on :8095)
-	cd backend && . .venv/bin/activate && uvicorn app.main:app --reload --port 8095
+	# --timeout-graceful-shutdown 1: on a code change, force-close lingering
+	# connections (the browser's audio stream + heartbeat) after 1s instead of
+	# hanging in "Waiting for connections to close" — so --reload actually reloads.
+	cd backend && . .venv/bin/activate && uvicorn app.main:app --reload --port 8095 --timeout-graceful-shutdown 1
 
 frontend: ## Run the Vite dev server (:5185)
 	cd frontend && npm run dev

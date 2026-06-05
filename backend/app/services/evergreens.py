@@ -126,7 +126,7 @@ def _evergreen_payload(ev: dict[str, Any]) -> dict[str, Any]:
     abspath: Optional[Path] = (settings.media_dir / rel) if rel else None
     have_file = bool(abspath and abspath.exists())
     return {
-        "id": payload_id_for(ev["id"]),
+        "slot_id": payload_id_for(ev["id"]),
         "seq": None,
         "show_id": None,
         "audio_path": rel if have_file else None,

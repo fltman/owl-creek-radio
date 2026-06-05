@@ -109,17 +109,106 @@ def test_slot_delete_and_requeue(client):
 
 
 def test_player_next_fallback_when_nothing_ready(client):
-    # No ready slots → fallback bed (id:-1), without consuming a slot or advancing seq.
+    # No ready slots → fallback bed (slot_id:-1), without consuming a slot or advancing seq.
     r = client.get("/api/player/next")
     assert r.status_code == 200
     body = r.json()
-    assert body["id"] == -1
+    assert body["slot_id"] == -1
     assert body["is_fallback"] is True
 
 
 def test_now_playing_204_when_idle(client):
     r = client.get("/api/player/now-playing")
     assert r.status_code == 204
+
+
+def test_night_phase_endpoint(client):
+    # The player atmosphere strip reads the in-world night phase.
+    r = client.get("/api/night")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["key"] and body["label"]
+    assert body["time_phrase"].startswith("about ")
+
+
+def test_player_history_endpoint(client, conn):
+    """The rewind / 'earlier tonight' feed: aired slots WITH audio, newest first,
+    enriched with show + a recap; silent (no-audio) aired slots are excluded."""
+    import json
+
+    conn.execute(
+        "INSERT INTO shows (name,type,voices,prompt) VALUES ('Roadhouse','music_block','[]','p')"
+    )
+    show_id = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    conn.execute(
+        "INSERT INTO schedule_slots (seq, show_id, status, audio_path, aired_at, script) "
+        "VALUES (6.0, ?, 'aired', 'slots/6.mp3', '2026-01-01T00:01:00Z', ?)",
+        (show_id, json.dumps({"segment_title": "Smoke in the Booth", "timeline": []})),
+    )
+    conn.execute(
+        "INSERT INTO schedule_slots (seq, show_id, status, audio_path, aired_at, script) "
+        "VALUES (5.0, ?, 'aired', 'slots/5.mp3', '2026-01-01T00:00:00Z', ?)",
+        (show_id, json.dumps({"segment_title": "The Fog Rolls In", "timeline": []})),
+    )
+    # An aired slot with NO audio must be excluded — never replay silence.
+    conn.execute(
+        "INSERT INTO schedule_slots (seq, show_id, status) VALUES (4.0, ?, 'aired')",
+        (show_id,),
+    )
+    conn.commit()
+
+    r = client.get("/api/player/history?limit=10")
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body) == 2  # the no-audio aired slot is filtered out
+    # newest first (seq DESC)
+    assert [h["seq"] for h in body] == [6.0, 5.0]
+    h = body[0]
+    assert h["audio_url"] == "/media/slots/6.mp3"
+    assert h["show_name"] == "Roadhouse"
+    assert h["recap"]  # a heuristic recap is derived from the segment_title
+
+
+def test_caller_lookup_endpoint(client, conn):
+    """Find a caller's shoutouts/tips/dedications + which slot each aired in."""
+    conn.execute(
+        "INSERT INTO shows (name,type,voices,prompt) VALUES ('Talk','talk','[]','p')"
+    )
+    show_id = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    conn.execute(
+        "INSERT INTO schedule_slots (seq, show_id, status, audio_path, aired_at) "
+        "VALUES (7.0, ?, 'aired', 'slots/7.mp3', '2026-01-01T02:00:00Z')",
+        (show_id,),
+    )
+    slot_id = conn.execute(
+        "SELECT id FROM schedule_slots ORDER BY id DESC LIMIT 1"
+    ).fetchone()["id"]
+    # a shoutout from Anders, aired in that slot
+    conn.execute(
+        "INSERT INTO tips (topic, text, caller_name, status, used_in_slot_id) "
+        "VALUES ('shoutout','hi to the night shift','Anders','used',?)",
+        (slot_id,),
+    )
+    # a different caller's pending tip — must NOT match "anders"
+    conn.execute(
+        "INSERT INTO tips (topic, text, caller_name, status) "
+        "VALUES ('lake','lights under the lake','Ruth','pending')"
+    )
+    conn.commit()
+
+    r = client.get("/api/callers?name=anders")  # case-insensitive
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 1
+    assert body["aired_count"] == 1
+    it = body["items"][0]
+    assert it["kind"] == "shoutout"
+    assert it["slot_id"] == slot_id
+    assert it["slot_seq"] == 7.0
+    assert it["show_name"] == "Talk"
+    assert it["slot_status"] == "aired"
+    # substring match
+    assert client.get("/api/callers?name=AND").json()["count"] == 1
 
 
 def test_director_plan_populates_queue(client):

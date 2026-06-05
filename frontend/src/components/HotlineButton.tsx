@@ -1,5 +1,4 @@
-import { useHotline } from "../hooks/useHotline";
-import type { HotlineStatus } from "../hooks/useHotline";
+import type { HotlineState, HotlineStatus } from "../hooks/useHotline";
 
 // The hotline: an in-browser WebRTC voice session with the KOWL switchboard
 // (an ElevenLabs Conversational AI agent). The caller leaves a tip, requests a
@@ -113,9 +112,9 @@ const CAPTURE_GLYPH: Record<string, string> = {
   add_shoutout: "✶",
 };
 
-export function HotlineButton() {
-  const hotline = useHotline();
-
+// The hotline session is owned by PlayerPage (one conversation instance, so a
+// live call can also duck the broadcast) and passed in here.
+export function HotlineButton({ hotline }: { hotline: HotlineState }) {
   // --- not configured: a clear, non-crashing explainer ----------------------
   if (!hotline.configured) {
     return (

@@ -257,24 +257,24 @@ def test_player_next_drains_in_seq_order_and_airs(conn, seeded_shows, monkeypatc
 
     # First /next (no finished slot) returns the lowest-seq ready slot.
     first = playout.advance(conn, None)
-    assert first["id"] == planned_ids[0]
+    assert first["slot_id"] == planned_ids[0]
     assert first["is_fallback"] is False
 
     # Finishing it airs it and returns the next ready in seq order.
-    second = playout.advance(conn, first["id"])
-    assert second["id"] == planned_ids[1]
+    second = playout.advance(conn, first["slot_id"])
+    assert second["slot_id"] == planned_ids[1]
     aired = conn.execute(
-        "SELECT status FROM schedule_slots WHERE id=?", (first["id"],)
+        "SELECT status FROM schedule_slots WHERE id=?", (first["slot_id"],)
     ).fetchone()["status"]
     assert aired == "aired"
 
-    third = playout.advance(conn, second["id"])
-    assert third["id"] == planned_ids[2]
+    third = playout.advance(conn, second["slot_id"])
+    assert third["slot_id"] == planned_ids[2]
 
     # Draining past the last ready slot → fallback, last slot aired.
-    after = playout.advance(conn, third["id"])
+    after = playout.advance(conn, third["slot_id"])
     assert after["is_fallback"] is True
-    assert after["id"] == -1
+    assert after["slot_id"] == -1
 
 
 def test_player_next_fallback_does_not_consume_slot(conn, seeded_shows, monkeypatch):

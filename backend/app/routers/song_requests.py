@@ -20,6 +20,24 @@ from .music import _run_generation  # reuse the async generation worker
 
 router = APIRouter()
 
+# KOWL's sonic fingerprint (docs/01 §Music palette, docs/06). Appended to a
+# caller's casual song description before on-demand generation so a freshly
+# composed dedication matches the tape-saturated, reverb-drenched library instead
+# of arriving conspicuously clean at the most personal moment. Caching is by
+# prompt_hash, so the suffixed prompt is still paid once and reused.
+_KOWL_MUSIC_STYLE = (
+    "Instrumental, slow, nocturnal. Tape-saturated and reverb-drenched, woody and "
+    "warm, lo-fi vintage with a faint tape hiss; dreamy and eerie, warm-but-"
+    "uncanny — cozy with a low hum of dread underneath — in the after-dark style "
+    "of Owl Creek Radio (dream pop / noir torch jazz / reverb-drenched lounge)."
+)
+
+
+def _kowl_music_prompt(description: Optional[str]) -> str:
+    """A caller's description, grounded in KOWL's signature sound."""
+    base = (description or "an eerie, dreamy late-night instrumental").strip()
+    return f"{base} — {_KOWL_MUSIC_STYLE}"
+
 
 def _row(row: sqlite3.Row) -> SongRequest:
     d = dict(row)
@@ -148,7 +166,7 @@ def fulfill(
     # Generate on demand (queued; never blocks playout). The background worker
     # composes via ElevenLabs Music v2, caches by prompt_hash, and flips the row
     # to 'ready'; the reserved slot picks it up when the renderer runs.
-    prompt = request.get("description") or "an eerie, dreamy late-night track"
+    prompt = _kowl_music_prompt(request.get("description"))
     cur = conn.execute(
         "INSERT INTO music_tracks (source, role, prompt, status, output_format) "
         "VALUES ('elevenlabs','track',?, 'generating', ?)",

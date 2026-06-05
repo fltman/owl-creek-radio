@@ -173,6 +173,51 @@ def test_client_tool_shoutout_is_stored_as_tip(client, conn):
     assert rows[0]["provisional"] == 1
 
 
+def test_client_tool_song_request_reads_back_title_and_caller(client):
+    """The spoken confirmation repeats the caller's OWN song + name (the strongest
+    'I was heard' beat) — not a generic receipt."""
+    _seed_shows(client)
+    r = client.post(
+        "/api/hotline/client-tool",
+        json={
+            "action": "add_song_request",
+            "conversation_id": "conv_song_readback",
+            "payload": {"title": "Black Lake Waltz", "caller_name": "Ruth"},
+        },
+    )
+    assert r.status_code == 200
+    conf = r.json()["spoken_confirmation"]
+    assert "Black Lake Waltz" in conf
+    assert "Ruth" in conf
+
+
+def test_client_tool_shoutout_reads_back_caller_name(client):
+    """A shoutout confirmation names the caller back when we have a name."""
+    _seed_shows(client)
+    r = client.post(
+        "/api/hotline/client-tool",
+        json={
+            "action": "add_shoutout",
+            "conversation_id": "conv_shout_readback",
+            "payload": {"caller_name": "Mabel"},
+        },
+    )
+    assert r.status_code == 200
+    assert "Mabel" in r.json()["spoken_confirmation"]
+
+
+def test_client_tool_song_request_readback_falls_back_without_fields(client):
+    """No title/name → still a warm, in-world confirmation (no broken interpolation)."""
+    _seed_shows(client)
+    r = client.post(
+        "/api/hotline/client-tool",
+        json={"action": "add_song_request", "conversation_id": "conv_song_bare", "payload": {}},
+    )
+    assert r.status_code == 200
+    conf = r.json()["spoken_confirmation"]
+    assert conf and "past the lake" in conf
+
+
 # ---------------------------------------------------------------------------
 # 2) WEBHOOK — reconcile provisional → final (merge, no duplicate)
 # ---------------------------------------------------------------------------

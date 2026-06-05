@@ -87,11 +87,21 @@ def client_tool(
             )
         # docs/03 §4 — inject into the nearest PLANNED talk slot immediately.
         director.inject_tip(conn, int(cur.lastrowid))
-        confirmation = (
-            "Got that shoutout — I'll send it out over the airwaves tonight."
-            if is_shoutout
-            else "Got it — I'll pass that along on air tonight."
-        )
+        # Read it back by name when we have one — the strongest "I was heard"
+        # beat — keeping the KOWL voice (warm, in-world, never a form receipt).
+        name = (p.get("caller_name") or "").strip()
+        if is_shoutout:
+            confirmation = (
+                f"Got it, {name} — I'll send your shoutout out over the airwaves tonight."
+                if name
+                else "Got that shoutout — I'll send it out over the airwaves tonight."
+            )
+        else:
+            confirmation = (
+                f"Thank you, {name} — I'll pass that along on air tonight."
+                if name
+                else "Got it — I'll pass that along on air tonight."
+            )
         return HotlineClientToolResponse(
             ok=True,
             tip_id=int(cur.lastrowid),
@@ -116,10 +126,22 @@ def client_tool(
     )
     # docs/03 §4 — library-match + assign/reserve a PLANNED music slot.
     director.inject_song_request(conn, int(cur.lastrowid))
+    # Repeat the caller's OWN song + name back — the data is right here in the
+    # payload, and hearing it named is what makes the request feel received.
+    title = (p.get("title") or p.get("song_request") or "").strip()
+    for_whom = (p.get("dedication") or p.get("caller_name") or "").strip()
+    if title and for_whom:
+        song_conf = f'"{title}" for {for_whom} — I\'ll see if I can find it out past the lake.'
+    elif title:
+        song_conf = f'"{title}" — I\'ll see if I can find it out past the lake for you.'
+    elif for_whom:
+        song_conf = f"For {for_whom} — I'll find something out past the lake to send your way."
+    else:
+        song_conf = "I'll see if I can find it out past the lake for you."
     return HotlineClientToolResponse(
         ok=True,
         song_request_id=int(cur.lastrowid),
-        spoken_confirmation="I'll see if I can find it out past the lake for you.",
+        spoken_confirmation=song_conf,
     )
 
 

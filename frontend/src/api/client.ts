@@ -4,6 +4,7 @@
 // proxies /api and /media to the backend too, so a blank VITE_API_BASE works as
 // same-origin. We normalize a trailing slash away.
 import type {
+  CallerLookup,
   ClockWheelResponse,
   ComingUpItem,
   DirectorPlanRequest,
@@ -18,7 +19,9 @@ import type {
   MusicQuery,
   MusicRegister,
   MusicStatusResult,
+  HistoryItem,
   MusicTrack,
+  NightPhaseInfo,
   NowPlaying,
   ProgressRequest,
   ProgressResult,
@@ -219,6 +222,15 @@ export const api = {
     }),
   comingUp: (limit = 5) =>
     request<ComingUpItem[]>("/api/player/coming-up", { query: { limit } }),
+  // The current in-world night phase (arc-of-the-night) for the player atmosphere.
+  nightPhase: (signal?: AbortSignal) =>
+    request<NightPhaseInfo>("/api/night", { signal }),
+  // Recently-aired segments (newest first) for the rewind / "earlier tonight" feed.
+  history: (limit = 20) =>
+    request<HistoryItem[]>("/api/player/history", { query: { limit } }),
+  // Admin: find a caller's tips/shoutouts/dedications + which slot each aired in.
+  searchCallers: (name: string) =>
+    request<CallerLookup>("/api/callers", { query: { name } }),
 
   // -- Hotline --------------------------------------------------------------
   hotlineClientTool: (req: HotlineClientToolRequest) =>

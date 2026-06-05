@@ -66,6 +66,7 @@ export interface StationContext {
   call_sign: string | null;
   slogan: string | null;
   city: string | null;
+  setting: string | null;
   mood: string | null;
   era: string | null;
   language: string;
@@ -298,6 +299,58 @@ export interface ProgressRequest {
   slot_id: number;
   offset_sec: number;
   playing: boolean;
+}
+
+// The in-world night phase for the player's atmosphere strip (GET /api/night).
+export interface NightPhaseInfo {
+  key: string;
+  label: string;
+  time_phrase: string;
+}
+
+// Caller lookup (Admin) — a tip/shoutout/dedication a caller left + which slot
+// it aired in (GET /api/callers?name=...).
+export interface CallerItem {
+  kind: "shoutout" | "tip" | "song_request";
+  caller_name: string | null;
+  text: string | null;
+  topic: string | null;
+  status: string;
+  slot_id: number | null;
+  slot_seq: number | null;
+  slot_status: string | null;
+  show_name: string | null;
+  aired_at: string | null;
+  created_at: string | null;
+}
+
+export interface CallerLookup {
+  caller: string;
+  count: number;
+  aired_count: number;
+  items: CallerItem[];
+}
+
+// A recently-aired segment for the "earlier tonight" / rewind feed
+// (GET /api/player/history). Carries the cached audio + enough show/track/script
+// to replay and render the segment's card, plus a host-voiced recap one-liner.
+export interface HistoryItem {
+  slot_id: number;
+  seq: number;
+  show_id: number | null;
+  show_name: string | null;
+  show_type: ShowType | null;
+  intent: Intent;
+  script: unknown;
+  audio_path: string | null;
+  audio_url: string | null;
+  duration_sec: number | null;
+  music_track_id: number | null;
+  track_title: string | null;
+  track_mood: string | null;
+  track_genre: string | null;
+  aired_at: string | null;
+  recap: string | null;
 }
 
 export interface ProgressResult {

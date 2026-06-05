@@ -32,6 +32,7 @@ class StationContext(BaseModel):
     call_sign: Optional[str] = None
     slogan: Optional[str] = None
     city: Optional[str] = None
+    setting: Optional[str] = None
     mood: Optional[str] = None
     era: Optional[str] = None
     language: str = "en"
@@ -49,6 +50,7 @@ class StationContextUpdate(BaseModel):
     call_sign: Optional[str] = None
     slogan: Optional[str] = None
     city: Optional[str] = None
+    setting: Optional[str] = None
     mood: Optional[str] = None
     era: Optional[str] = None
     language: Optional[str] = None
@@ -211,7 +213,10 @@ class NowPlaying(BaseModel):
 
 
 class NextSlot(BaseModel):
-    id: int
+    # ``slot_id`` (not ``id``) to match NowPlaying + the frontend contract, so the
+    # browser playhead reads ``np.slot_id`` consistently whether it loaded the
+    # slot via /now-playing or /next. Negative for a fallback (bed -1, evergreen).
+    slot_id: int
     seq: Optional[float] = None
     show_id: Optional[int] = None
     audio_path: Optional[str] = None
@@ -240,14 +245,41 @@ class ProgressResponse(BaseModel):
 
 
 class ComingUpItem(BaseModel):
-    id: int
+    # Field names mirror the frontend ComingUpItem DTO (slot_id / show_type) so
+    # the playhead's prefetch warm-up and the coming-up rail read them directly.
+    slot_id: int
     seq: float
     show_id: Optional[int] = None
     show_name: Optional[str] = None
-    type: Optional[str] = None
+    show_type: Optional[str] = None
     status: str
     intent: Optional[Any] = None
     duration_sec: Optional[int] = None
+    # Surfaced for an upcoming music/dedication slot so the rail can show a ♪ + title.
+    music_track_id: Optional[int] = None
+    track_title: Optional[str] = None
+
+
+class HistoryItem(BaseModel):
+    """A recently-aired segment for the 'earlier tonight' / rewind feed. Carries
+    enough show/track/script fields for the player to replay + render its card
+    verbatim, plus a host-voiced ``recap`` one-liner for the list."""
+    slot_id: int
+    seq: float
+    show_id: Optional[int] = None
+    show_name: Optional[str] = None
+    show_type: Optional[str] = None
+    intent: Optional[Any] = None
+    script: Optional[Any] = None
+    audio_path: Optional[str] = None
+    audio_url: Optional[str] = None
+    duration_sec: Optional[int] = None
+    music_track_id: Optional[int] = None
+    track_title: Optional[str] = None
+    track_mood: Optional[str] = None
+    track_genre: Optional[str] = None
+    aired_at: Optional[str] = None
+    recap: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import { ShowList } from "../components/admin/ShowList";
 import { ClockWheel } from "../components/admin/ClockWheel";
 import { TipsPanel } from "../components/admin/TipsPanel";
 import { SongRequestsPanel } from "../components/admin/SongRequestsPanel";
+import { CallersPanel } from "../components/admin/CallersPanel";
 import { MusicLibrary } from "../components/admin/MusicLibrary";
 import { MemoryEditor } from "../components/admin/MemoryEditor";
 import { BufferMeter } from "../components/BufferMeter";
@@ -16,6 +17,7 @@ type AdminTab =
   | "wheel"
   | "tips"
   | "requests"
+  | "callers"
   | "music"
   | "memory";
 
@@ -25,6 +27,7 @@ const TABS: { id: AdminTab; label: string }[] = [
   { id: "wheel", label: "Clock Wheel" },
   { id: "tips", label: "Tips" },
   { id: "requests", label: "Requests" },
+  { id: "callers", label: "Callers" },
   { id: "music", label: "Music" },
   { id: "memory", label: "Memory" },
 ];
@@ -70,6 +73,7 @@ export function AdminPage() {
         )}
         {tab === "tips" && <TipsPanel />}
         {tab === "requests" && <SongRequestsPanel />}
+        {tab === "callers" && <CallersPanel />}
         {tab === "music" && <MusicLibrary />}
         {tab === "memory" && <MemoryEditor />}
       </section>

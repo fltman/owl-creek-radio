@@ -271,26 +271,40 @@ def test_inject_tip_never_lands_in_locked_slot(conn, full_shows, monkeypatch):
     assert locked_status == "planned"
 
 
-def test_inject_tip_soft_cap_wakes_extra_talk(conn, full_shows, monkeypatch):
+def test_inject_tip_front_injects_priority_break(conn, full_shows, monkeypatch):
     from app.config import settings
     from app.services import director
 
     monkeypatch.setattr(settings, "SCHEDULE_PLAN_AHEAD", 24)
     director.plan(conn)
 
-    talk_before = sum(1 for r in _roles_in_order(conn) if r == "TALK")
-    # Pile > TIP_SOFT_CAP tips onto the first talk slot.
+    # Several hotline tips in quick succession.
+    ids = []
     for i in range(director.TIP_SOFT_CAP + 1):
         conn.execute("INSERT INTO tips (text, status) VALUES (?, 'pending')", (f"tip {i}",))
         tid = int(conn.execute("SELECT id FROM tips ORDER BY id DESC").fetchone()["id"])
+        ids.append(tid)
         director.inject_tip(conn, tid)
 
-    talk_after = sum(1 for r in _roles_in_order(conn) if r == "TALK")
-    # The phones-light-up promotion added at least one more talk break, without
-    # creating any back-to-back talk.
-    assert talk_after >= talk_before + 1
-    roles = _roles_in_order(conn)
-    assert not any(roles[i] == "TALK" and roles[i + 1] == "TALK" for i in range(len(roles) - 1))
+    slots = [
+        dict(r)
+        for r in conn.execute("SELECT id, seq, intent FROM schedule_slots").fetchall()
+    ]
+
+    def _intent(s):
+        return json.loads(s["intent"]) if s["intent"] else {}
+
+    # They batch onto ONE front priority talk break (no back-to-back talk spam).
+    prio = [s for s in slots if _intent(s).get("priority")]
+    assert len(prio) == 1
+    pintent = _intent(prio[0])
+    assert pintent["wheel_role"] == "TALK"
+    assert pintent["hotline"] is True
+    assert set(pintent.get("tip_ids", [])) == set(ids)
+    # It jumps to the FRONT of the queue (lower seq than the planned slots) so it
+    # airs within a slot or two instead of waiting out the buffer.
+    normal_min = min(s["seq"] for s in slots if not _intent(s).get("priority"))
+    assert prio[0]["seq"] < normal_min
 
 
 # ---------------------------------------------------------------------------
@@ -339,13 +353,13 @@ def test_inject_song_request_library_match_lands_dedication(conn, full_shows, mo
     ).fetchone() is not None
 
 
-def test_inject_song_request_unmatched_reserves_ahead(conn, full_shows, monkeypatch):
+def test_inject_song_request_unmatched_front_prioritizes(conn, full_shows, monkeypatch):
     from app.config import settings
     from app.services import director
 
     monkeypatch.setattr(settings, "SCHEDULE_PLAN_AHEAD", 24)
     director.plan(conn)
-    # No library tracks at all → no match → reserve a slot a few ahead.
+    # No library tracks at all → no match → mark for generation + front-reserve.
     conn.execute(
         "INSERT INTO song_requests (description, dedication, status) "
         "VALUES ('an impossible bespoke track','for Nora','pending')"
@@ -363,16 +377,19 @@ def test_inject_song_request_unmatched_reserves_ahead(conn, full_shows, monkeypa
     assert intent["wheel_role"] == "MUSIC"
     assert intent["pending_song_request_id"] == req_id
     assert intent.get("shoutout") == "for Nora"
+    assert intent.get("priority") is True  # it jumped the queue
 
-    # The reserved slot is a few MUSIC slots out, not the very first one.
+    # The reserved slot is at the FRONT — a LOWER seq than the existing (non-
+    # priority) music slots — so the dedication airs soon, not at the buffer's end.
     first_music_seq = conn.execute(
         "SELECT s.seq FROM schedule_slots s JOIN shows sh ON sh.id=s.show_id "
-        "WHERE sh.type='music_block' ORDER BY s.seq LIMIT 1"
+        "WHERE sh.type='music_block' AND json_extract(s.intent,'$.priority') IS NULL "
+        "ORDER BY s.seq LIMIT 1"
     ).fetchone()["seq"]
     reserved_seq = conn.execute(
         "SELECT seq FROM schedule_slots WHERE id=?", (res["slot_id"],)
     ).fetchone()["seq"]
-    assert reserved_seq > first_music_seq
+    assert reserved_seq < first_music_seq
 
 
 def test_inject_song_request_never_touches_locked_slot(conn, full_shows, monkeypatch):

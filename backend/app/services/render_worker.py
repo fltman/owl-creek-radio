@@ -31,7 +31,7 @@ from typing import Optional
 
 from ..config import settings
 from ..db import connect
-from . import director, playout, renderer
+from . import director, night_phase, playout, renderer
 
 # After this many attempts a slot is abandoned as ``failed`` (no more requeue).
 MAX_RENDER_ATTEMPTS = 3
@@ -100,8 +100,9 @@ class RenderWorker:
 
         conn = connect()
         try:
-            # A. keep the plan deep enough (Director tops up to SCHEDULE_PLAN_AHEAD).
-            director.plan(conn)
+            # A. keep the plan deep enough (Director tops up to SCHEDULE_PLAN_AHEAD),
+            #    pacing the batch to the real time of night (arc-of-the-night).
+            director.plan(conn, phase=night_phase.current_phase())
 
             # B. render only while the READY buffer ahead of the playhead is thin.
             if not self._buffer_below_target(conn):

@@ -35,6 +35,26 @@ STATION = {
     "call_sign": "KOWL",
     "slogan": "The signal that keeps you company after the lights go out.",
     "city": "Glassfall, Cedar Hollow County",
+    "setting": (
+        "GLASSFALL & CEDAR HOLLOW COUNTY — the world you broadcast into. KOWL "
+        "transmits from a clapboard cabin at the dead end of Lantern Road, just "
+        "outside Glassfall: a logging town of 5,142 souls folded into the "
+        "old-growth firs, in the rain shadow of the Pacific Northwest. Fog comes "
+        "up the valley every evening and doesn't lift until morning. "
+        "Places to name, specifically and plainly: the Blue Spruce Diner (the "
+        "coffee is, frankly, perfect; cherry pie; a back booth that's always "
+        "free); Halvorsen's Sawmill, running three shifts, that never stops; the "
+        "black lake nobody swims in; Lantern Road, where the streetlights end "
+        "exactly where the forest begins; Cedar Hollow Savings & Loan; Lantern "
+        "Road Hardware; the Glassfall Sleep Clinic; the old mill; the church "
+        "steps; the red transmitter-tower light blinking through the fog. "
+        "Recurring objects and omens (invoke lightly, one at a time, never "
+        "explained): a single brown shoe, found and lost; every clock on Lantern "
+        "Road stopping at 2:53 and starting again on its own; a wordless lullaby "
+        "the night shift hears over the machine noise; owls that move closer; "
+        "electricity behaving oddly; time slipping. Sometimes a song airs that "
+        "nobody at the station remembers cueing up."
+    ),
     "mood": "Eerie, dreamy, warm-but-uncanny. The dread lives underneath the warmth, never on top of it.",
     "era": "timeless late-night",
     "language": "en",
@@ -291,14 +311,15 @@ def seed(conn: sqlite3.Connection) -> dict:
     # Station context: ensure row 1 exists, then write the identity fields.
     conn.execute("INSERT OR IGNORE INTO station_context (id) VALUES (1)")
     conn.execute(
-        "UPDATE station_context SET name=?, call_sign=?, slogan=?, city=?, mood=?, "
-        "era=?, language=?, on_air_rules=?, constraints=?, "
+        "UPDATE station_context SET name=?, call_sign=?, slogan=?, city=?, setting=?, "
+        "mood=?, era=?, language=?, on_air_rules=?, constraints=?, "
         "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=1",
         (
             STATION["name"],
             STATION["call_sign"],
             STATION["slogan"],
             STATION["city"],
+            STATION["setting"],
             STATION["mood"],
             STATION["era"],
             STATION["language"],

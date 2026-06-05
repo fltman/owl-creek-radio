@@ -42,7 +42,7 @@ from typing import Any, Optional
 
 from ..config import settings
 from ..enums import SPOKEN_TYPES
-from . import elevenlabs_tts, ffmpeg_mix, llm, memory, music_matcher
+from . import elevenlabs_tts, ffmpeg_mix, llm, memory, music_matcher, night_phase
 
 
 class RenderError(RuntimeError):
@@ -143,6 +143,41 @@ def _speech_items(script: dict[str, Any]) -> list[dict[str, Any]]:
     return [it for it in timeline if it.get("kind") == "speech" and it.get("text")]
 
 
+def _night_context() -> tuple[Any, dict[str, Any]]:
+    """The current night phase + the small ``night`` dict for the writer prompt.
+
+    Computed at render time (≈ air time, within the buffer window) so the host's
+    tone and the music tempo age with the real night (arc-of-the-night). The phase
+    object also carries the music-tempo lean for the Roadhouse track pick.
+    """
+    phase = night_phase.current_phase()
+    night = {
+        "time_phrase": night_phase.approx_time_phrase(),
+        "descriptor": phase.descriptor,
+        "label": phase.label,
+    }
+    return phase, night
+
+
+# eleven_v3 stability per show type — the bible's voice directions made literal.
+# Lower = more expressive/breathy/variable (intimate, drifting); higher = steadier
+# (a ceremonial ident, a composed anchor). So a whispered talk link and a station
+# ident no longer render with identical delivery.
+SHOW_TYPE_STABILITY: dict[str, float] = {
+    "news": 0.45,         # measured late-shift anchor; low variance so dread leaks
+    "weather": 0.30,      # soft, dreamy, close-mic bedtime narrator
+    "commercial": 0.42,   # earnest old-AM pitchman, warm
+    "talk": 0.30,         # intimate confidant, expressive, lets thoughts trail off
+    "music_block": 0.35,  # smoky DJ — speaks little, every word placed
+    "station_id": 0.50,   # the tower speaking — ceremonial, resonant, consistent
+}
+DEFAULT_STABILITY = 0.4
+
+
+def _voice_stability(show: Optional[dict[str, Any]]) -> float:
+    return SHOW_TYPE_STABILITY.get((show or {}).get("type"), DEFAULT_STABILITY)
+
+
 def _voice_for_speaker(show: dict[str, Any], item: dict[str, Any]) -> str:
     """Map a timeline speaker to an ElevenLabs voice id.
 
@@ -181,7 +216,15 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
     final_mp3 = settings.media_dir / "slots" / f"{slot_id}.mp3"
 
     dry_run = bool(settings.RENDER_DRY_RUN)
-    intent = _load_json(slot.get("intent")) or {}
+    # intent must be a dict (the Director's structured per-slot note). A manual
+    # slot may carry a free-text string intent (e.g. the "Render & play now"
+    # button) — JSON-encoded by the slots router it round-trips back to a str, so
+    # coerce any non-dict to {} rather than calling .get() on a string later.
+    parsed_intent = _load_json(slot.get("intent"))
+    intent = parsed_intent if isinstance(parsed_intent, dict) else {}
+
+    # Arc-of-the-night: the real hour shapes the host's tone + the track tempo.
+    phase, night = _night_context()
 
     # --- Phase-4 dispatch: track-backed music + sung station idents -----------
     # These paths run in BOTH real and dry-run mode (the music must actually air
@@ -193,7 +236,7 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
         try:
             return _render_music_block(
                 conn, slot_id, slot, show, station_ctx, intent, work_dir,
-                final_mp3, dry_run=dry_run,
+                final_mp3, dry_run=dry_run, phase=phase, night=night,
             )
         except Exception as exc:  # noqa: BLE001 — record + surface on the slot
             conn.execute(
@@ -240,6 +283,7 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
                 memory_digest,
                 model=station_ctx.get("writer_model"),
                 intent=intent,
+                night=night,
             )
         )
         (work_dir / "script.json").write_text(
@@ -250,12 +294,14 @@ def render_slot_sync(conn: sqlite3.Connection, slot_id: int) -> dict[str, Any]:
         speeches = _speech_items(script)
         if not speeches:
             raise RenderError("script produced no speech items")
+        stability = _voice_stability(show)
         wavs: list[Path] = []
         for i, item in enumerate(speeches):
             voice_id = _voice_for_speaker(show, item)
             out = work_dir / f"vo_{i:03d}.wav"
             elevenlabs_tts.render_utterance_wav(
-                item, voice_id, out, model_id=settings.ELEVENLABS_TTS_MODEL
+                item, voice_id, out, model_id=settings.ELEVENLABS_TTS_MODEL,
+                stability=stability,
             )
             wavs.append(out)
 
@@ -410,28 +456,42 @@ def _recent_aired_track_ids(conn: sqlite3.Connection, limit: int = 1) -> list[in
 
 
 def _select_music_track(
-    conn: sqlite3.Connection, show: dict[str, Any], intent: dict[str, Any]
+    conn: sqlite3.Connection,
+    show: dict[str, Any],
+    intent: dict[str, Any],
+    *,
+    prefer_tempo: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """Pick the song a music_block slot will AIR (phase 4).
 
     Precedence:
       1. an explicit Director-injected dedication (``intent.track_id``) — honor
-         the listener's request and air that exact track;
+         the listener's request and air that exact track (regardless of tempo);
       2. else the least-recently-played library ``role='track'`` song matching the
          show's palette (``music_mood``), avoiding the immediately-previous track
          so the catalog rotates and nothing repeats back-to-back.
+    ``prefer_tempo`` (arc-of-the-night) is a soft lean toward 'slow'/'mid' tracks
+    so the catalog eases slower in the dead hours — a preference, never a cage
+    (it falls back to the full rotation when no track of that tempo is free).
     Returns the full track row (with on-disk path) or None when the library is
     empty.
     """
     assigned = _track_row(conn, intent.get("track_id"))
     if assigned is not None:
         return assigned
-    avoid = _recent_aired_track_ids(conn, limit=1)
+    # Avoid the last few aired songs (not just the immediately-previous one) so the
+    # catalog doesn't visibly recur within an hour. pick_track degrades gracefully
+    # if the whole catalog ends up avoided, so widening is safe on a small library.
+    avoid = _recent_aired_track_ids(conn, limit=3)
     mood = show.get("music_mood")
-    track = music_matcher.pick_track(conn, mood=mood, avoid_ids=avoid)
+    track = music_matcher.pick_track(
+        conn, mood=mood, avoid_ids=avoid, prefer_tempo=prefer_tempo
+    )
     if track is None:
-        # last resort: ignore palette entirely.
-        track = music_matcher.pick_track(conn, avoid_ids=avoid)
+        # last resort: ignore palette entirely (keep the tempo lean).
+        track = music_matcher.pick_track(
+            conn, avoid_ids=avoid, prefer_tempo=prefer_tempo
+        )
     return track
 
 
@@ -502,6 +562,7 @@ def _music_intro_voiceover(
     work_dir: Path,
     *,
     dry_run: bool,
+    night: Optional[dict[str, Any]] = None,
 ) -> tuple[Optional[Path], dict[str, Any]]:
     """Produce the SHORT DJ intro voiceover for a music_block, or None.
 
@@ -543,6 +604,7 @@ def _music_intro_voiceover(
             memory_digest,
             model=station_ctx.get("writer_model"),
             intent=music_intent,
+            night=night,
         )
     )
     (work_dir / "script.json").write_text(
@@ -553,12 +615,14 @@ def _music_intro_voiceover(
     if not speeches:
         return None, script
 
+    stability = _voice_stability(show)
     wavs: list[Path] = []
     for i, item in enumerate(speeches):
         voice_id = _voice_for_speaker(show, item)
         out = work_dir / f"vo_{i:03d}.wav"
         elevenlabs_tts.render_utterance_wav(
-            item, voice_id, out, model_id=settings.ELEVENLABS_TTS_MODEL
+            item, voice_id, out, model_id=settings.ELEVENLABS_TTS_MODEL,
+            stability=stability,
         )
         wavs.append(out)
     intro = work_dir / "intro.wav"
@@ -577,6 +641,8 @@ def _render_music_block(
     final_mp3: Path,
     *,
     dry_run: bool = False,
+    phase: Any = None,
+    night: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Render a TRACK-BACKED Roadhouse Hour slot: DJ intro + an ACTUAL song.
 
@@ -590,7 +656,8 @@ def _render_music_block(
        dedication's slot↔request join so it's marked aired post-air.
     composition_log records ``{mode, track_id, track_title, dedication, ...}``.
     """
-    track = _select_music_track(conn, show, intent)
+    prefer_tempo = getattr(phase, "music_tempo", None)
+    track = _select_music_track(conn, show, intent, prefer_tempo=prefer_tempo)
     if track is None:
         raise RenderError("music_block: library has no playable track")
     track_file = settings.media_dir / track["path"]
@@ -598,7 +665,7 @@ def _render_music_block(
 
     intro_wav, script = _music_intro_voiceover(
         conn, slot_id, slot, show, station_ctx, intent, track, work_dir,
-        dry_run=dry_run,
+        dry_run=dry_run, night=night,
     )
 
     ffmpeg_mix.mix_track_segment(

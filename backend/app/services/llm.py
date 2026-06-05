@@ -80,10 +80,17 @@ def _intent_directions(intent: Optional[dict[str, Any]]) -> str:
         )
     shoutout = intent.get("shoutout")
     if shoutout:
-        lines.append(
+        line = (
             "SONG DEDICATION — this track was requested; dedicate it on air to: "
             + str(shoutout)
         )
+        note = intent.get("dedication_note")
+        if note:
+            line += (
+                f'. They said: "{note}" — weave their own words into the dedication, '
+                "warmly, so it lands as for THIS person and no one else"
+            )
+        lines.append(line)
     if intent.get("pending_song_request_id") and not intent.get("track_id"):
         lines.append(
             "A requested track is still being prepared — promise it's coming up "
@@ -92,19 +99,40 @@ def _intent_directions(intent: Optional[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _now_block(night: Optional[dict[str, Any]]) -> str:
+    """The "RIGHT NOW" block — the real hour + how the night has aged.
+
+    Grounds the segment in the actual time of night so "one listener" stops being
+    asserted and starts being true: the host knows it's the dead hours, or nearly
+    dawn, and lets that bend its tone. ``night`` is a small dict
+    ``{time_phrase, descriptor, label}`` from ``night_phase`` (the app's only
+    clock read). Empty string when no phase is supplied (e.g. unit tests).
+    """
+    if not isinstance(night, dict):
+        return ""
+    tp = night.get("time_phrase")
+    desc = night.get("descriptor")
+    if not (tp or desc):
+        return ""
+    when = tp or "deep in the night"
+    return f"RIGHT NOW — it is {when}. {desc or ''}".strip() + "\n\n"
+
+
 def build_messages(
     station_ctx: dict[str, Any],
     show: dict[str, Any],
     tips: list[dict[str, Any]],
     memory_digest: str,
     intent: Optional[dict[str, Any]] = None,
+    night: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
     """Assemble the four ordered prompt blocks (docs/04 §1.1).
 
     The Director's per-slot ``intent`` (docs/03 §7 callbacks: owed shoutouts, a
     due recurring bit, recent threads, a song dedication) is appended to the
     listener-input block as explicit directions so the writer actually does the
-    callbacks the scheduler planned.
+    callbacks the scheduler planned. ``night`` (docs/02 arc-of-the-night) grounds
+    the segment in the real hour + phase so the host's tone ages with the night.
     """
     voices = show.get("voices") or []
     if voices and isinstance(voices[0], dict):
@@ -144,7 +172,8 @@ def build_messages(
         {
             "role": "user",
             "content": (
-                "STATION MEMORY (continuity — reference these where natural):\n"
+                _now_block(night)
+                + "STATION MEMORY (continuity — reference these where natural):\n"
                 + (memory_digest or "(no prior memory yet)")
                 + "\n\n"
                 + OUTPUT_CONTRACT
@@ -161,9 +190,19 @@ def _station_document(ctx: dict[str, Any]) -> str:
         f"MOOD: {ctx.get('mood','')}",
         f"ERA: {ctx.get('era','')}",
         f"LANGUAGE: {ctx.get('language','en')}",
-        f"ON-AIR RULES:\n{ctx.get('on_air_rules','')}",
-        f"CONSTRAINTS:\n{ctx.get('constraints','')}",
     ]
+    # The world bible — the gazetteer of named places, objects and omens. Injected
+    # right before the on-air rules so when the host is told to "be specific and
+    # sensory" it has the actual diner, lake and road to name, not just an
+    # instruction to invent some. Only emitted when set (keeps the prompt clean).
+    setting = ctx.get("setting")
+    if setting:
+        parts.append(
+            "THE WORLD (you know this place like a local — name it specifically, "
+            "never touristy, never explained):\n" + str(setting)
+        )
+    parts.append(f"ON-AIR RULES:\n{ctx.get('on_air_rules','')}")
+    parts.append(f"CONSTRAINTS:\n{ctx.get('constraints','')}")
     return "\n\n".join(p for p in parts if p)
 
 
@@ -297,11 +336,15 @@ async def write_script(
     memory_digest: str,
     model: Optional[str] = None,
     intent: Optional[dict[str, Any]] = None,
+    night: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """High-level: assemble messages and return the parsed dialogue script.
 
     ``intent`` is the Director's per-slot note (docs/03 §7) — when present its
     callbacks/dedication/recurring-bit directions are woven into the prompt.
+    ``night`` grounds the segment in the real hour + night phase (arc-of-the-night).
     """
-    messages = build_messages(station_ctx, show, tips, memory_digest, intent=intent)
+    messages = build_messages(
+        station_ctx, show, tips, memory_digest, intent=intent, night=night
+    )
     return await chat_json(messages, model=model or station_ctx.get("writer_model"))

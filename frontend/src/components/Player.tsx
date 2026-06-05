@@ -1,12 +1,9 @@
-import { useEffect, useState } from "react";
-import { api } from "../api/client";
 import type { PlayheadControls } from "../hooks/usePlayhead";
-import type { Show } from "../api/types";
 import { NowPlaying } from "./NowPlaying";
 
-// The transport: the single <audio> element (driven by usePlayhead) plus play /
-// pause / skip controls, a scrub readout, and the "Render & play this show now"
-// shortcut that demonstrates the whole core loop in one click.
+// The transport: the two crossfading live decks + a dedicated rewind deck
+// (driven by usePlayhead), play / pause / skip / retune, ⏮ rewind, and — when
+// replaying an earlier segment — a "Return to live" control. Listener-facing.
 
 function fmt(t: number): string {
   if (!Number.isFinite(t) || t < 0) return "0:00";
@@ -17,13 +14,13 @@ function fmt(t: number): string {
 
 interface Props {
   playhead: PlayheadControls;
-  onActivity?: () => void;
 }
 
-export function Player({ playhead, onActivity }: Props) {
+export function Player({ playhead }: Props) {
   const {
-    audioRef,
-    prefetchRef,
+    deckARef,
+    deckBRef,
+    rewindElRef,
     current,
     playing,
     offsetSec,
@@ -35,47 +32,16 @@ export function Player({ playhead, onActivity }: Props) {
     skip,
     reload,
     setVolume,
+    getAnalyser,
+    getRewindAnalyser,
+    mode,
+    history,
+    rewindPrev,
+    rewindNext,
+    returnToLive,
   } = playhead;
 
-  const [shows, setShows] = useState<Show[]>([]);
-  const [pickShow, setPickShow] = useState<number | "">("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    api
-      .listShows(true)
-      .then((s) => {
-        setShows(s);
-        if (s.length && pickShow === "") setPickShow(s[0].id);
-      })
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Core-loop demo: insert a manual slot for the chosen show at the tail, force
-  // a render, then reload the playhead so the player drains it next.
-  const renderAndPlay = async () => {
-    if (pickShow === "") return;
-    setBusy(true);
-    setNote(null);
-    try {
-      const slot = await api.createSlot({
-        show_id: pickShow,
-        intent: "Manual: render and play this show now.",
-      });
-      await api.renderSlot(slot.id);
-      setNote(
-        `Queued slot #${slot.id} and kicked the renderer. It'll play once ready — buffer meter shows progress.`,
-      );
-      onActivity?.();
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "Could not queue the slot.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const rewinding = mode === "rewind";
   const pct =
     durationSec > 0 ? Math.min(100, (offsetSec / durationSec) * 100) : 0;
 
@@ -87,26 +53,42 @@ export function Player({ playhead, onActivity }: Props) {
         playing={playing}
         offsetSec={offsetSec}
         durationSec={durationSec}
+        getAnalyser={rewinding ? getRewindAnalyser : getAnalyser}
+        mode={mode}
       />
 
-      {/* the actual audio element the hook drives */}
-      <audio ref={audioRef} preload="auto" className="hidden" />
-      {/* hidden secondary element: warms the NEXT ready slot so the boundary
-          swap is gapless. Muted + never played; only its buffer is used. */}
-      <audio ref={prefetchRef} preload="auto" muted className="hidden" />
+      {/* Two alternating live decks (A/B crossfade) + a dedicated rewind deck (R)
+          for replaying aired segments. All hidden; only their audio is used. */}
+      <audio ref={deckARef} preload="auto" className="hidden" />
+      <audio ref={deckBRef} preload="auto" className="hidden" />
+      <audio ref={rewindElRef} preload="auto" className="hidden" />
 
       <div className="panel-pad">
-        {/* scrubber readout (free-running; we don't allow seeking the queue) */}
+        {/* position readout (live: where the broadcast is; rewind: the replay) */}
         <div className="mb-3 flex items-center gap-3 text-xs text-fog-400">
           <span className="tabular-nums">{fmt(offsetSec)}</span>
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-900">
             <div
-              className="h-full bg-amber-glow/70 transition-all duration-300"
+              className={`h-full ${rewinding ? "bg-teal-glow/70" : "bg-amber-glow/70"} transition-all duration-300`}
               style={{ width: `${pct}%` }}
             />
           </div>
           <span className="tabular-nums">{fmt(durationSec)}</span>
         </div>
+
+        {rewinding && (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="chip tag-on">⟲ earlier tonight</span>
+            <button
+              type="button"
+              onClick={returnToLive}
+              className="btn-primary"
+              title="Rejoin the live broadcast"
+            >
+              ● Return to live
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -117,12 +99,36 @@ export function Player({ playhead, onActivity }: Props) {
           >
             {playing ? "⏸ Pause" : "▶ Play"}
           </button>
-          <button type="button" onClick={skip} className="btn">
-            ⏭ Skip
+
+          <button
+            type="button"
+            onClick={rewindPrev}
+            className="btn"
+            disabled={history.length === 0}
+            title="Earlier segment"
+          >
+            ⏮ Back
           </button>
-          <button type="button" onClick={reload} className="btn-ghost">
-            ↻ Retune
-          </button>
+
+          {rewinding ? (
+            <button
+              type="button"
+              onClick={rewindNext}
+              className="btn"
+              title="Newer segment (toward live)"
+            >
+              ⏭ Forward
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={skip} className="btn">
+                ⏭ Skip
+              </button>
+              <button type="button" onClick={reload} className="btn-ghost">
+                ↻ Retune
+              </button>
+            </>
+          )}
 
           {/* volume — persisted; applies live to the sounding element */}
           <label className="ml-auto flex items-center gap-2 text-fog-400">
@@ -141,7 +147,7 @@ export function Player({ playhead, onActivity }: Props) {
             />
           </label>
 
-          {current?.is_fallback && (
+          {!rewinding && current?.is_fallback && (
             <span className="chip tag-on animate-pulse-soft">
               {current.fallback_kind === "evergreen"
                 ? "community bulletin"
@@ -154,43 +160,10 @@ export function Player({ playhead, onActivity }: Props) {
           <p className="mt-3 text-sm text-signal-red">
             {error}
             {error.toLowerCase().includes("block") && (
-              <span className="text-fog-400">
-                {" "}
-                — press Play to grant audio.
-              </span>
+              <span className="text-fog-400"> — press Play to grant audio.</span>
             )}
           </p>
         )}
-      </div>
-
-      {/* Render & play this show now — the one-click core-loop demo */}
-      <div className="panel-pad">
-        <h3 className="label">Render &amp; play a show now</h3>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="select max-w-xs"
-            value={pickShow}
-            onChange={(e) =>
-              setPickShow(e.target.value ? Number(e.target.value) : "")
-            }
-          >
-            {shows.length === 0 && <option value="">No shows yet</option>}
-            {shows.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({s.type})
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => void renderAndPlay()}
-            disabled={busy || pickShow === ""}
-            className="btn-teal"
-          >
-            {busy ? "Queuing…" : "Render & play now"}
-          </button>
-        </div>
-        {note && <p className="mt-2 text-xs text-teal-glow">{note}</p>}
       </div>
     </div>
   );

@@ -78,6 +78,19 @@ def ensure_music_rotation_columns(conn: sqlite3.Connection) -> None:
     )
 
 
+def ensure_station_setting_column(conn: sqlite3.Connection) -> None:
+    """Add the world-bible ``setting`` column to ``station_context``.
+
+    The writer prompt injects this gazetteer of named places/objects/omens so the
+    host can be sensory and specific about real Glassfall places, not invent them
+    (``llm._station_document``). Also in ``schema.sql`` for fresh DBs; this
+    back-fills the sentinel-guarded existing one. PRAGMA-guarded → idempotent. The
+    value itself is (re)populated by ``scripts/seed_demo.py``.
+    """
+    if "setting" not in _column_names(conn, "station_context"):
+        conn.execute("ALTER TABLE station_context ADD COLUMN setting TEXT")
+
+
 def ensure_hotline_provisional_columns(conn: sqlite3.Connection) -> None:
     """Phase-5 hotline: add a ``provisional`` flag to ``tips`` + ``song_requests``.
 
@@ -117,6 +130,7 @@ def ensure_migrations(conn: sqlite3.Connection) -> None:
         conn.execute(stmt)
     ensure_music_rotation_columns(conn)
     ensure_hotline_provisional_columns(conn)
+    ensure_station_setting_column(conn)
 
 
 def apply_schema(conn: sqlite3.Connection) -> bool:

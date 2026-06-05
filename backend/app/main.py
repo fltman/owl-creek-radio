@@ -21,6 +21,7 @@ from .config import settings
 from .db import connect
 from .init_db import init_db
 from .routers import (
+    callers,
     director,
     evergreens,
     health,
@@ -51,6 +52,7 @@ ROUTERS = [
     memory.router,
     hotline.router,
     evergreens.router,
+    callers.router,
 ]
 
 

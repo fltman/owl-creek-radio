@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 
 from ..db import get_db
 from ..models import DirectorPlanRequest, DirectorPlanResponse, Slot
-from ..services import director
+from ..services import director, night_phase
 
 router = APIRouter()
 
@@ -32,7 +32,8 @@ def plan(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> DirectorPlanResponse:
     count = body.count if body else None
-    appended, slots = director.plan(conn, count=count)
+    # Bend the batch's pacing to the real time of night (arc-of-the-night).
+    appended, slots = director.plan(conn, count=count, phase=night_phase.current_phase())
     return DirectorPlanResponse(
         appended=appended,
         planned_total=director.planned_total(conn),

@@ -22,6 +22,11 @@ const FIELDS: Field[] = [
   { key: "language", label: "Language", placeholder: "en" },
   { key: "writer_model", label: "Writer model" },
   { key: "director_model", label: "Director model" },
+  {
+    key: "setting",
+    label: "The world — places, objects & omens the host names on air",
+    textarea: true,
+  },
   { key: "on_air_rules", label: "On-air rules", textarea: true },
   { key: "constraints", label: "Constraints", textarea: true },
 ];

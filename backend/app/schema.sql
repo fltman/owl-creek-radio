@@ -7,6 +7,7 @@ CREATE TABLE station_context (
     call_sign       TEXT,
     slogan          TEXT,
     city            TEXT,
+    setting         TEXT,   -- the world bible: places/objects/omens the host names on air
     mood            TEXT,
     era             TEXT,
     language        TEXT    NOT NULL DEFAULT 'en',

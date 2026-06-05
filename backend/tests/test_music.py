@@ -148,7 +148,7 @@ def test_music_block_real_mode_djs_over_track(conn, music_lib, roadhouse_show, m
 
     calls: list = []
 
-    def fake_tts(item, voice_id, out_path, model_id=None):
+    def fake_tts(item, voice_id, out_path, model_id=None, **kwargs):
         calls.append(voice_id)
         # a tiny real WAV so the ffmpeg concat has something to ingest.
         renderer.ffmpeg_mix.synthesize_placeholder_wav(out_path, 1.0)

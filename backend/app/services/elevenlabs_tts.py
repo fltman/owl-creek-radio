@@ -67,10 +67,21 @@ def render_utterance_wav(
     voice_id: str,
     out_path: Path,
     model_id: Optional[str] = None,
+    *,
+    stability: float = 0.4,
+    similarity_boost: float = 0.8,
 ) -> Path:
-    """Synthesize one timeline speech item → a 44.1 kHz mono WAV at ``out_path``."""
+    """Synthesize one timeline speech item → a 44.1 kHz mono WAV at ``out_path``.
+
+    ``stability`` is the eleven_v3 expressivity dial — lower is more emotional /
+    breathy / variable (the intimate late-night register), higher is steadier
+    (a ceremonial ident, a composed anchor). The renderer sets it per show type.
+    """
     text = item["text"]  # tags kept inline, by design
-    pcm = synthesize_pcm(text, voice_id, model_id=model_id)
+    pcm = synthesize_pcm(
+        text, voice_id, model_id=model_id,
+        stability=stability, similarity_boost=similarity_boost,
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(_pcm_to_wav_bytes(pcm))
     return out_path

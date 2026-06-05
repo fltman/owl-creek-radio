@@ -71,6 +71,7 @@ def pick_track(
     mood: Optional[str] = None,
     genre: Optional[str] = None,
     avoid_ids: Optional[Iterable[int]] = None,
+    prefer_tempo: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """Pick a ready ``role='track'`` library song, least-recently-played first.
 
@@ -120,6 +121,15 @@ def pick_track(
     # Prefer candidates not in avoid; fall back to the full list if that empties.
     preferred = [r for r in rows if int(r["id"]) not in avoid]
     pool = preferred or rows
+
+    # Arc-of-the-night tempo lean: prefer tracks of the requested tempo when any
+    # are free, but never starve — fall back to the full pool if none match. A
+    # soft preference layered ON TOP of the least-recently-played rotation.
+    if prefer_tempo:
+        want = prefer_tempo.strip().lower()
+        tempo_pool = [r for r in pool if str(r.get("tempo") or "").strip().lower() == want]
+        if tempo_pool:
+            pool = tempo_pool
 
     # All NULL-last_played rows tie at the front; pick randomly among that head
     # group so a never-played catalog rotates instead of always taking id-order.

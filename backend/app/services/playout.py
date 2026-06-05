@@ -57,7 +57,7 @@ def fallback_payload() -> dict[str, Any]:
     rel = settings.FALLBACK_BED_PATH
     abspath: Path = settings.fallback_bed_abspath
     return {
-        "id": FALLBACK_ID,
+        "slot_id": FALLBACK_ID,
         "seq": None,
         "show_id": None,
         "audio_path": rel if abspath.exists() else None,
@@ -135,7 +135,7 @@ def advance(
     if nxt:
         _set_playhead(conn, nxt["id"], nxt["seq"], offset_sec=0.0, is_fallback=False)
         return {
-            "id": nxt["id"],
+            "slot_id": nxt["id"],
             "seq": nxt["seq"],
             "show_id": nxt.get("show_id"),
             "audio_path": nxt.get("audio_path"),
@@ -245,20 +245,47 @@ def coming_up(conn: sqlite3.Connection, limit: int = 5) -> list[dict[str, Any]]:
     """The 'coming up next' rail — not-yet-aired slots by seq."""
     state = get_playout_state(conn)
     cur_seq = state.get("current_seq")
+    # LEFT JOIN the music track so a dedication / queued song shows its title on
+    # the rail (the slot's music_track_id is set on injection and on render).
+    base_select = (
+        "SELECT s.*, sh.name AS show_name, sh.type AS type, mt.title AS track_title "
+        "FROM schedule_slots s LEFT JOIN shows sh ON sh.id=s.show_id "
+        "LEFT JOIN music_tracks mt ON mt.id=s.music_track_id "
+    )
     if cur_seq is not None:
         rows = conn.execute(
-            "SELECT s.*, sh.name AS show_name, sh.type AS type "
-            "FROM schedule_slots s LEFT JOIN shows sh ON sh.id=s.show_id "
-            "WHERE s.status IN ('ready','rendering','planned') AND s.seq > ? "
+            base_select
+            + "WHERE s.status IN ('ready','rendering','planned') AND s.seq > ? "
             "ORDER BY s.seq LIMIT ?",
             (cur_seq, limit),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT s.*, sh.name AS show_name, sh.type AS type "
-            "FROM schedule_slots s LEFT JOIN shows sh ON sh.id=s.show_id "
-            "WHERE s.status IN ('ready','rendering','planned') "
+            base_select
+            + "WHERE s.status IN ('ready','rendering','planned') "
             "ORDER BY s.seq LIMIT ?",
             (limit,),
         ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def history(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
+    """Recently-aired segments, newest first — the 'earlier tonight' / rewind feed.
+
+    The rendered audio is cached on disk and never purged, so aired slots can be
+    replayed. We surface only aired slots that actually have audio (never replay
+    silence), enriched with show + track fields (the same LEFT JOINs as the
+    coming-up rail) so the rewind card renders verbatim. Ordered by ``seq`` DESC —
+    the authoritative monotonic timeline — not the ISO ``aired_at`` (display only).
+    """
+    rows = conn.execute(
+        "SELECT s.*, sh.name AS show_name, sh.type AS show_type, "
+        "mt.title AS track_title, mt.mood AS track_mood, mt.genre AS track_genre "
+        "FROM schedule_slots s "
+        "LEFT JOIN shows sh ON sh.id=s.show_id "
+        "LEFT JOIN music_tracks mt ON mt.id=s.music_track_id "
+        "WHERE s.status='aired' AND s.audio_path IS NOT NULL "
+        "ORDER BY s.seq DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
     return [dict(r) for r in rows]
