@@ -78,6 +78,23 @@ def ensure_music_rotation_columns(conn: sqlite3.Connection) -> None:
     )
 
 
+def ensure_hotline_provisional_columns(conn: sqlite3.Connection) -> None:
+    """Phase-5 hotline: add a ``provisional`` flag to ``tips`` + ``song_requests``.
+
+    A client-tool (mid-call) intake writes ``provisional=1``; the durable post-call
+    webhook reconciles in place (``provisional=0``) keyed on ``conversation_id`` so
+    the two hotline paths never double-inject one logical tip/request. The columns
+    are also in ``schema.sql`` for fresh DBs; this back-fills the sentinel-guarded
+    existing one. Guarded by ``PRAGMA table_info`` so it's idempotent.
+    """
+    for table in ("tips", "song_requests"):
+        if "provisional" not in _column_names(conn, table):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN provisional "
+                "INTEGER NOT NULL DEFAULT 0 CHECK (provisional IN (0,1))"
+            )
+
+
 def ensure_dirs() -> None:
     """Create data/ and data/media/{slots,music,fallback,evergreens}/ if missing."""
     media = settings.media_dir
@@ -99,6 +116,7 @@ def ensure_migrations(conn: sqlite3.Connection) -> None:
     for stmt in EVERGREENS_DDL:
         conn.execute(stmt)
     ensure_music_rotation_columns(conn)
+    ensure_hotline_provisional_columns(conn)
 
 
 def apply_schema(conn: sqlite3.Connection) -> bool:

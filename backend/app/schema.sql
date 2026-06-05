@@ -75,6 +75,11 @@ CREATE TABLE tips (
     caller_name      TEXT,
     conversation_id  TEXT,
     status           TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','used')),
+    -- provisional=1 means this row came from a mid-call client-tool invocation and
+    -- has NOT yet been reconciled by the durable post-call webhook. The webhook
+    -- promotes it in place (sets provisional=0) keyed on conversation_id, so the
+    -- two hotline paths never double-inject the same logical tip (phase 5).
+    provisional      INTEGER NOT NULL DEFAULT 0 CHECK (provisional IN (0,1)),
     used_in_slot_id  INTEGER REFERENCES schedule_slots(id) ON DELETE SET NULL,
     created_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
@@ -93,6 +98,10 @@ CREATE TABLE song_requests (
     conversation_id  TEXT,
     status           TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN
                        ('pending','matched','generated','aired')),
+    -- provisional=1 → created mid-call by the client tool, not yet reconciled by
+    -- the post-call webhook (phase 5). The webhook merges/promotes in place keyed
+    -- on conversation_id so client-tool + webhook never double-inject one request.
+    provisional      INTEGER NOT NULL DEFAULT 0 CHECK (provisional IN (0,1)),
     music_track_id   INTEGER REFERENCES music_tracks(id) ON DELETE SET NULL,
     used_in_slot_id  INTEGER REFERENCES schedule_slots(id) ON DELETE SET NULL,
     created_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))

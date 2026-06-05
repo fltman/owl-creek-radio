@@ -262,6 +262,10 @@ class Tip(BaseModel):
     caller_name: Optional[str] = None
     conversation_id: Optional[str] = None
     status: str = "pending"
+    # True while only a mid-call client-tool row exists; the post-call webhook
+    # reconciles it to False (phase 5). Lets the admin distinguish "live, may be
+    # refined" tips from durably-confirmed ones.
+    provisional: bool = False
     used_in_slot_id: Optional[int] = None
     created_at: Optional[str] = None
 
@@ -295,6 +299,9 @@ class SongRequest(BaseModel):
     is_explicit: bool = False
     conversation_id: Optional[str] = None
     status: str = "pending"
+    # See Tip.provisional — set by the mid-call client tool, cleared by the
+    # post-call webhook once the typed record is reconciled (phase 5).
+    provisional: bool = False
     music_track_id: Optional[int] = None
     used_in_slot_id: Optional[int] = None
     created_at: Optional[str] = None
