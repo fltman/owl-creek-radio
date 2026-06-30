@@ -1,5 +1,7 @@
 # Owl Creek Radio (KOWL 99.3)
 
+[![Support me on Patreon](https://img.shields.io/badge/Patreon-Support%20my%20work-FF424D?style=flat&logo=patreon&logoColor=white)](https://www.patreon.com/AndersBjarby)
+
 A personal, single-listener AI radio station that runs in your browser. It broadcasts
 from a clapboard cabin at the dead end of Lantern Road, just outside **Glassfall** — a
 logging town of 5,142 souls folded into the old-growth firs of Cedar Hollow County, in
